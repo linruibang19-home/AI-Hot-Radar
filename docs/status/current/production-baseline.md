@@ -1,65 +1,53 @@
 # AI Hot Radar 当前生产基线
 
-> 截至：2026-08-31 CST（v0.1.21 部署后）。该快照不是实时承诺；动态状态以线上只读接口和目标机复核为准。
+> 核验时间：2026-12-07 02:29（北京时间）。镜像、模型调用和报告状态基于当时的生产只读核验。
+> 运行指标随调度更新，实时值见 [运行状态](https://aihotradar.online/ops)。
 
 ## 1. 代码与运行版本
 
 | 项目 | 已核验事实 |
 |---|---|
-| 在线地址 | `https://aihotradar.online` |
-| 生产业务版本 | `v0.1.21@be31bd0c54da4c7e034da58b558980ae99b411ac` |
-| 当前仓库 `main` | 可能包含生产后的文档提交；不能直接等同于生产镜像 |
-| 主机 | 香港 Ubuntu 22.04.5，2C4G，40 GiB |
-| 编排 | Docker Compose，10 个容器 |
-| 公网入口 | Caddy 80/443；Core API、AI Service、PostgreSQL、Redis 不直接暴露公网 |
-| 数据库 | PostgreSQL 16 + pgvector；生产与仓库同为 Flyway V027 |
+| 线上入口 | [aihotradar.online](https://aihotradar.online) |
+| 生产 checkout 与镜像 | `67e645caba7109533612d74adf79c6749d2ca655`，来自 [PR #82](https://github.com/linruibang19-home/AI-Hot-Radar/pull/82) 的功能分支 |
+| GitHub `main` | 核验时为 `4bd29a2608e2cd8ba2615144abc49bf03d6cc2c4`，PR #82 仍为草稿 |
+| 运行进程 | Compose 共 10 个容器。Web、Core API、AI Service、Pipeline、Scheduler、Monitor 使用该 SHA 对应的三张镜像 |
+| 数据库 | PostgreSQL 16 + pgvector，Flyway 已应用至 V027 |
+| 流量入口 | Caddy 处理 HTTPS。Core API、AI Service、PostgreSQL、Redis 走内部网络 |
 
-三张业务镜像在发布时使用同一个不可变 `sha-<commit>` 标签。标准发布、回滚和 smoke 命令见
-[`../../spec/11-end-to-end-runbook.md`](../../spec/11-end-to-end-runbook.md)。
+生产发布以 checkout 和实际容器镜像的 SHA 为准。发布证据见
+[该提交的 CI](https://github.com/linruibang19-home/AI-Hot-Radar/actions/runs/47680120550)、
+[镜像构建记录](https://github.com/linruibang19-home/AI-Hot-Radar/actions/runs/47682998685)
+和 [部署与回滚手册](../../handbook/14-deployment-security-ops.md)。
 
-## 2. 数据快照
+## 2. 生成模型与运行证据
 
-2026-08-31 从香港生产 PostgreSQL 实查：
+- PostgreSQL 在 02:11:34 激活默认模型 `MiniMax-M4`，配置版本为 2。生产通过 MiniMax 官方
+  Anthropic Messages 端点生成，DeepSeek `deepseek-v4-flash` 为备用。供应商凭据由服务器配置注入。
+- 下表为切换后至 02:29:40 在 `llm_usage` 中按实际模型和操作统计的成功调用。该窗口内这四类
+  调用均记录为 `MiniMax-M4`。
 
-| 指标 | 数值 |
-|---|---:|
-| 登记信源 / 允许调度 / 运行态 ACTIVE | 151 / 139 / 116 |
-| 内容 | 4113 |
-| active chunk / 已向量化 | 21504 / 21504 |
-| Story | 3191 |
-| RAG 问答 / 引用 | 237 / 1006 |
-| 报告 | 37 |
+| 业务 | 成功调用 | 业务产物 |
+|---|---:|---|
+| 内容结构化 | 2 | 2 条内容记录了 MiniMax 结构化模型 |
+| 精选推荐 | 2 | 2 条有效精选记录了 MiniMax 推荐理由模型 |
+| 报告生成 | 2 | 周报、月报各 1 份，状态均为 `PUBLISHED` |
+| RAG 问答 | 1 | [线上问答记录](https://aihotradar.online/ask/467f3ebc-e4ad-450a-8309-5434d49849be)，引用可回到原文 |
 
-内容从 2816 涨到 4113，其中约 240 条来自 `docs_changelog` 档位的修复
-（见 [v0.1.21 发布记录](../evidence/changelog-recovery-release-20260831.md)）：
-该档位 12 个信源此前每个恰好 1 条内容，被唯一索引静默挡掉。
-这些数字会随调度继续增长。网站、报告、邮件、RAG、订阅和审计的业务事实均来自 PostgreSQL；
-Redis 只保存可重建缓存、限流计数、短锁、RAG 会话热副本和 30 秒运行统计快照。
+上一份日报在切换前由 DeepSeek 生成。DeepSeek 备用已完成真实调用的隔离验证；
+截至该采样点，生产用量中尚未观察到因额度或故障触发的自然切换。具体触发条件、核验和回滚
+见 [ADR-0040](../../adr/0040-generation-failover-to-deepseek.md)及
+[生成模型运维手册](../../handbook/23-provider-credentials-and-model-config.md)。
 
-## 3. 当前能力边界
+## 3. 业务边界
 
-- 公开列表只展示 `ENRICHED` 且中文标题、摘要完整的内容；原始正文仍保留在证据层；
-- RAG 只引用原始 `content_chunk`，服务端绑定引用与 URL，证据不足时部分回答或拒答；
-- `/eval` 是固定黄金集的版本化发布快照，不是实时监控；`/ops` 才读取运行数据；
-- 报告邮件只投递 `PUBLISHED` 快照，不在发送时重新生成内容；
-- 当前任务编排是 PostgreSQL 租约轮询，`outbox_event` 尚无消费者；
-- 图片没有 OCR/视觉向量；arXiv PDF 只做受限文本抽取，不承诺版面级引用；
-- 生成供应商地址与 API Key 可在 `/admin/models` 改，写库前先向供应商验证一次；
-  未改动时该行是 `env://LLM_BASE_URL` 占位，三个生成侧容器逐字段回落到环境变量。
-  只接官方兼容端点，不支持中转站（见 [ADR-0032](../../adr/0032-generation-provider-credentials-are-database-backed.md)）。
+- 公开列表展示已结构化且中文标题和摘要完整的内容，正文保留在证据层。
+- RAG 引用原始 `content_chunk`，服务端绑定引用与原文 URL，证据不足时部分回答或拒答。
+- Embedding 和重排由各自的端点和模型提供。报告邮件只读取 `PUBLISHED` 快照。
+- PostgreSQL 保存内容、调度状态、报告、问答和用量；Redis 保存可重建缓存、限流及短期状态。
+- `/eval` 展示版本化质量评测，`/ops` 展示运行指标。
 
-## 4. 生产验证证据
+## 4. 后续验收
 
-- v0.1.20 发布与部署验收：[`../evidence/ui-type-scale-release-20260819.md`](../evidence/ui-type-scale-release-20260819.md)；
-- v0.1.19 发布与部署验收：[`../evidence/model-console-release-20260819.md`](../evidence/model-console-release-20260819.md)；
-- 架构与业务流程通读核查：[`../evidence/architecture-review-20260818.md`](../evidence/architecture-review-20260818.md)；
-- 当前交接与 v0.1.18 验收历史：[`../../archive/handoff-20260814.md`](../../archive/handoff-20260814.md)；
-- 国内官方源和信源后台：[`../evidence/domestic-source-expansion-20260817.md`](../evidence/domestic-source-expansion-20260817.md)；
-- 生产压测：[`../evidence/loadtest-m5-020-production-20260814.md`](../evidence/loadtest-m5-020-production-20260814.md)；
-- 首次部署：[`../evidence/production-deployment-20260811.md`](../evidence/production-deployment-20260811.md)；
-- RAG 发布门：[`../evidence/rag-specialist-audit-20260811.md`](../evidence/rag-specialist-audit-20260811.md)。
-
-## 5. 当前任务
-
-当前任务为 `TASK-M5-030`。任务状态只在
-[`../../spec/08-roadmap-ai-ide.md`](../../spec/08-roadmap-ai-ide.md) 维护，不再复制到多份交接文档。
+继续通过只读用量与业务产物核对下一次生产自然切换及恢复。代码任务状态见
+[路线图与任务卡](../../spec/08-roadmap-ai-ide.md)。早期交付记录保留在
+[发布证据目录](../evidence/)。
