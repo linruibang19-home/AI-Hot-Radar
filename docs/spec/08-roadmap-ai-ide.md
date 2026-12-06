@@ -801,6 +801,13 @@ Vitest 与 production build 通过；渲染后全站没有 12px 以下的字号�
 （12/13/14/15/16/27），12px 以下为 0；11 条旧文案在 10 个页面上均已消失。标度守卫非空转：
 扫描到 200 条声明，195 条用 token，5 条为 `clamp()`/`em` 例外，注入 `font-size: 9px` 会失败。
 
+### TASK-M5-031｜MiniMax 官方生成协议验证候选
+
+**范围**：同一生成客户端增加 MiniMax 官方 Messages 和 Responses 入口，保持现有默认 Chat 行为。
+不恢复模型控制台、不接任意中转、不改生产配置或模型目录。
+**验收**：模拟三种协议的 JSON/SSE、拒绝无效响应与不受信任目标，仍使用业务 schema 校验；
+发布前另用获准凭据验收真实模型、额度与价目。见 [ADR-0039](../adr/0039-opt-in-minimax-generation-protocols.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：

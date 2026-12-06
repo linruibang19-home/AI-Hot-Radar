@@ -52,8 +52,20 @@ SSH 到目标机，改 `infra/compose/.env` 的 `LLM_BASE_URL` / `LLM_API_KEY`�
 `ai-service`、`pipeline`、`scheduler`。这是 ADR-0032 当初想消灭的流程，ADR-0033 明确接受了
 它回来 —— 换密钥是低频动作，不值得一个常驻的写入面。
 
-只接**官方 OpenAI 兼容端点**。中转站是记录在案的负结果，原因见 ADR-0032 的「备选」：
-路径约定不统一，而填错地址的表现是 `200 text/html`，看起来像成功。
+默认 `LLM_API_PROTOCOL=chat_completions`，保留原有配置，例如 DeepSeek 基础 URL
+`https://api.deepseek.com`。MiniMax 官方协议新增以下可选值；填基础地址，不附加完整资源路径：
+
+| `LLM_API_PROTOCOL` | 中国区基础地址 | 客户端追加 |
+|---|---|---|
+| `chat_completions` | `https://api.minimax.cn/v1` | `/chat/completions` |
+| `anthropic_messages` | `https://api.minimax.cn/anthropic` | `/v1/messages` |
+| `openai_responses` | `https://api.minimax.cn/v1` | `/responses` |
+
+MiniMax 另接受同路径的官方 `api.minimaxi.com` 或 `api.minimax.io`。新协议不允许自定义中转
+地址或跟随重定向；更换协议必须重建使用该环境配置的生成侧容器。模型选择仍以 PostgreSQL 为准；
+新增型号及价目另行审核，不会因设置协议自动登记。先用单独的获准凭据与合成提示验证 JSON
+和 SSE，未验收前不要切生产。凭据不进 Git 或 Actions 日志。
+详见 [ADR-0039](../adr/0039-opt-in-minimax-generation-protocols.md)；任意中转站依然不在范围内。
 
 ## 5. 推理模型：`<think>` 会被剥掉
 
