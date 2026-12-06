@@ -232,25 +232,44 @@ async def test_invalid_official_endpoint_never_calls_transport(base: str) -> Non
             await llm.summarize(system_prompt="s", user_prompt="u")
 
 
-async def test_redirect_and_auth_failure_do_not_forward_body_or_retry() -> None:
-    for status in (307, 401, 402):
-        calls = 0
+@pytest.mark.parametrize("status", [307, 401, 402])
+async def test_redirect_and_auth_failure_do_not_forward_body_or_retry(status: int) -> None:
+    calls = 0
 
-        def handler(_: httpx.Request) -> httpx.Response:
-            nonlocal calls
-            calls += 1
-            return httpx.Response(
-                status, text=PRIVATE, headers={"Location": "https://elsewhere.example"}
-            )
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            status, text=PRIVATE, headers={"Location": "https://elsewhere.example"}
+        )
 
-        async with (
-            httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as c,
-            LlmClient(_config(RESPONSES), client=c) as llm,
-        ):
-            with pytest.raises(LlmUnavailableError, match=str(status)) as failure:
-                await llm.summarize(system_prompt="s", user_prompt="u")
-            assert calls == 1
-            assert PRIVATE not in str(failure.value)
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as c,
+        LlmClient(_config(RESPONSES), client=c) as llm,
+    ):
+        with pytest.raises(LlmUnavailableError, match=str(status)) as failure:
+            await llm.summarize(system_prompt="s", user_prompt="u")
+        assert calls == 1
+        assert PRIVATE not in str(failure.value)
+
+
+async def test_owned_messages_client_sends_bearer_to_official_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_client = httpx.AsyncClient
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert str(req.url) == "https://api.minimax.cn/anthropic/v1/messages"
+        assert req.headers["Authorization"] == "Bearer test-only"
+        return httpx.Response(200, json=_body(MESSAGES))
+
+    def factory(**kwargs: Any) -> httpx.AsyncClient:
+        return original_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+    async with LlmClient(_config(MESSAGES)) as llm:
+        text, _ = await llm.summarize(system_prompt="s", user_prompt="u")
+        assert text == ANSWER
 
 
 async def test_deepseek_chat_keeps_previous_payload_and_path() -> None:

@@ -163,7 +163,7 @@ def completion(
     data = _dict(body)
     _assert_provider_ok(data)
     if protocol == GenerationProtocol.MESSAGES:
-        if data.get("stop_reason") not in _MESSAGE_STOPS:
+        if _str(data.get("stop_reason")) not in _MESSAGE_STOPS:
             raise ProtocolError("generation ended without a complete message")
         text = _text_blocks(data.get("content"), "text")
     elif protocol == GenerationProtocol.RESPONSES:
@@ -178,7 +178,7 @@ def completion(
     else:
         choices = _list(data.get("choices"))
         choice = _dict(choices[0]) if choices else {}
-        if strict and choice.get("finish_reason") not in (None, "stop"):
+        if strict and choice.get("finish_reason") != "stop":
             raise ProtocolError("generation ended without a complete answer")
         text = _str(_dict(choice.get("message")).get("content"))
     if not text.strip():
@@ -196,6 +196,7 @@ class GenerationStream:
         self.usage: dict[str, int] = {}
         self._visible = False
         self._message_stop_ok = False
+        self._chat_stop_ok = False
 
     def feed(self, frame: object) -> str:
         data = _dict(frame)
@@ -216,7 +217,7 @@ class GenerationStream:
             elif event == "message_delta":
                 stop = _dict(data.get("delta")).get("stop_reason")
                 if stop is not None:
-                    self._message_stop_ok = stop in _MESSAGE_STOPS
+                    self._message_stop_ok = _str(stop) in _MESSAGE_STOPS
                     if not self._message_stop_ok:
                         raise ProtocolError("generation ended without a complete message")
                 self._usage(data.get("usage"))
@@ -243,13 +244,19 @@ class GenerationStream:
             self._usage(data.get("usage"))
             for item in _list(data.get("choices")):
                 choice = _dict(item)
-                if self.strict and choice.get("finish_reason") not in (None, "stop"):
-                    raise ProtocolError("generation ended without a complete answer")
+                if self.strict and (stop := choice.get("finish_reason")) is not None:
+                    if stop != "stop":
+                        raise ProtocolError("generation ended without a complete answer")
+                    self._chat_stop_ok = True
                 text += _str(_dict(choice.get("delta")).get("content"))
 
         if text.strip():
             self._visible = True
         return text
+
+    def end_of_stream_marker(self) -> None:
+        if self.protocol == GenerationProtocol.CHAT:
+            self.done = not self.strict or self._chat_stop_ok
 
     def finish(self) -> None:
         if self.strict and (not self.done or not self._visible):

@@ -431,8 +431,7 @@ class LlmClient:
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        if self._config.protocol == GenerationProtocol.CHAT:
-                            wire.done = True
+                        wire.end_of_stream_marker()
                         break
                     try:
                         chunk = json.loads(data)
