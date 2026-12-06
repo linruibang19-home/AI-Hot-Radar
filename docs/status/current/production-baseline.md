@@ -1,6 +1,6 @@
 # AI Hot Radar 当前生产基线
 
-> 核验时间：2026-12-07 02:29（北京时间）。镜像、模型调用和报告状态基于当时的生产只读核验。
+> 截至：2026-12-07 02:32（北京时间）。这是只读核验快照，不是实时承诺。
 > 运行指标随调度更新，实时值见 [运行状态](https://aihotradar.online/ops)。
 
 ## 1. 代码与运行版本
@@ -11,7 +11,8 @@
 | 生产 checkout 与镜像 | `67e645caba7109533612d74adf79c6749d2ca655`，来自 [PR #82](https://github.com/linruibang19-home/AI-Hot-Radar/pull/82) 的功能分支 |
 | GitHub `main` | 核验时为 `4bd29a2608e2cd8ba2615144abc49bf03d6cc2c4`，PR #82 仍为草稿 |
 | 运行进程 | Compose 共 10 个容器。Web、Core API、AI Service、Pipeline、Scheduler、Monitor 使用该 SHA 对应的三张镜像 |
-| 数据库 | PostgreSQL 16 + pgvector，Flyway 已应用至 V027 |
+| 数据库 | PostgreSQL 16 + pgvector，已应用至 Flyway V027 |
+| 登记信源 / 允许调度 / 运行态 ACTIVE | 151 / 141 / 133 |
 | 流量入口 | Caddy 处理 HTTPS。Core API、AI Service、PostgreSQL、Redis 走内部网络 |
 
 生产发布以 checkout 和实际容器镜像的 SHA 为准。发布证据见
