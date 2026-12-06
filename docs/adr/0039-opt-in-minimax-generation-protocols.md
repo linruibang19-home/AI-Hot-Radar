@@ -6,6 +6,8 @@
   [ADR-0032](0032-generation-provider-credentials-are-database-backed.md)、
   [ADR-0033](0033-generation-console-removed-model-stays-database-backed.md)
 
+本 ADR 界定协议接入。后续可选的主备切换由 [ADR-0040](0040-generation-failover-to-deepseek.md) 定义。
+
 ## 决策
 
 - `LLM_API_PROTOCOL` 仅由部署者配置，默认 `chat_completions`。新增 `anthropic_messages`

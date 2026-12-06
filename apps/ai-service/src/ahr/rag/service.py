@@ -1128,11 +1128,7 @@ async def answer_question(
                     temperature=0.0,
                 )
                 numeric_audit["attempts"] = 1
-                usage.prompt_tokens += audited_usage.prompt_tokens
-                usage.completion_tokens += audited_usage.completion_tokens
-                usage.cached_tokens += audited_usage.cached_tokens
-                usage.attempts += audited_usage.attempts
-                usage.latency_ms += audited_usage.latency_ms
+                usage.merge(audited_usage)
 
                 audited, verdict = _audit_candidate(parse_numeric_audit_output(audited_raw), parsed)
                 first_failure = _numeric_audit_rejection(audited)
@@ -1158,11 +1154,7 @@ async def answer_question(
                         temperature=0.0,
                     )
                     numeric_audit["attempts"] = 2
-                    usage.prompt_tokens += repair_usage.prompt_tokens
-                    usage.completion_tokens += repair_usage.completion_tokens
-                    usage.cached_tokens += repair_usage.cached_tokens
-                    usage.attempts += repair_usage.attempts
-                    usage.latency_ms += repair_usage.latency_ms
+                    usage.merge(repair_usage)
 
                     repaired, verdict = _audit_candidate(
                         parse_numeric_audit_output(repair_raw), parsed
@@ -1406,7 +1398,9 @@ async def answer_question(
                 "completion_tokens": usage.completion_tokens,
                 "cached_tokens": usage.cached_tokens,
                 "prompt_version": ANSWER_PROMPT_VERSION,
-                "model_config_version": llm.model_config_version,
+                "model_config_version": usage.model.version
+                if usage.model
+                else llm.model_config_version,
                 "thinking_enabled": False,
             }
         )
@@ -1448,7 +1442,7 @@ async def answer_question(
             conversation_id=conversation_id,
             rewritten_question=rewritten,
             plan=retrieval_plan,
-            model=llm.model_name,
+            model=usage.model.name if usage.model else llm.model_name,
             metrics=metrics,
             considered=[] if credential_blocked else summarise_considered(evidence),
         )
@@ -1645,31 +1639,33 @@ def _record_answer_usage(
     """
     operation = "rag_answer" if serving else "rag_answer_eval"
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO llm_usage (
-                id, content_item_id, operation, model, prompt_version,
-                prompt_tokens, completion_tokens, cached_tokens,
-                attempts, succeeded, latency_ms, model_config_version,
-                input_cny_per_million, cached_input_cny_per_million,
-                output_cny_per_million
-            ) VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, TRUE, %s,
-                      %s, %s, %s, %s)
-            """,
-            (
-                uuid.uuid4(),
-                operation,
-                client.model_name,
-                ANSWER_PROMPT_VERSION,
-                usage.prompt_tokens,
-                usage.completion_tokens,
-                usage.cached_tokens,
-                max(usage.attempts, 1),
-                usage.latency_ms,
-                client.model_config_version,
-                *client.price_snapshot,
-            ),
-        )
+        for model, row, row_succeeded in usage.rows(client, succeeded=True):
+            cursor.execute(
+                """
+                INSERT INTO llm_usage (
+                    id, content_item_id, operation, model, prompt_version,
+                    prompt_tokens, completion_tokens, cached_tokens,
+                    attempts, succeeded, latency_ms, model_config_version,
+                    input_cny_per_million, cached_input_cny_per_million,
+                    output_cny_per_million
+                ) VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                          %s, %s, %s, %s)
+                """,
+                (
+                    uuid.uuid4(),
+                    operation,
+                    model.name,
+                    ANSWER_PROMPT_VERSION,
+                    row.prompt_tokens,
+                    row.completion_tokens,
+                    row.cached_tokens,
+                    max(row.attempts, 1),
+                    row_succeeded,
+                    row.latency_ms,
+                    model.version,
+                    *model.prices,
+                ),
+            )
 
 
 async def _extend_thread(answer: Answer, prior: list[Turn], conversation_id: str | None) -> None:

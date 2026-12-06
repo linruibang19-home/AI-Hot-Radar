@@ -808,6 +808,12 @@ Vitest 与 production build 通过；渲染后全站没有 12px 以下的字号�
 **验收**：模拟三种协议的 JSON/SSE、拒绝无效响应与不受信任目标，仍使用业务 schema 校验；
 发布前另用获准凭据验收真实模型、额度与价目。见 [ADR-0039](../adr/0039-opt-in-minimax-generation-protocols.md)。
 
+### TASK-M5-032｜MiniMax 限额时自动切换到 DeepSeek
+
+**范围**：在共用生成客户端配置可选备用，现有主模型仍由 PostgreSQL 选择。
+**验收**：额度错误与限流分级、一次切换、冷却恢复、流式中断、实际模型与用量归因。
+上线前通过隔离演练，并核验备用额度。见 [ADR-0040](../adr/0040-generation-failover-to-deepseek.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：

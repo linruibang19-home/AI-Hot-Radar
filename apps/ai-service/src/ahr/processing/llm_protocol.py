@@ -17,6 +17,10 @@ class GenerationProtocol(StrEnum):
 class ProtocolError(ValueError):
     """A safe failure reason, never built from an upstream body."""
 
+    def __init__(self, message: str, *, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 _MINIMAX_HOSTS = frozenset({"api.minimax.cn", "api.minimaxi.com", "api.minimax.io"})
 _MESSAGE_STOPS = frozenset({"end_turn", "stop_sequence"})
@@ -121,10 +125,35 @@ def _text_blocks(blocks: object, allowed: str) -> str:
     )
 
 
+def provider_error_code(body: object) -> int | None:
+    data = _dict(body)
+    error = _dict(data.get("error"))
+    response = _dict(data.get("response"))
+    for value in (
+        _dict(data.get("base_resp")).get("status_code"),
+        error.get("code"),
+        error.get("status_code"),
+        _dict(response.get("error")).get("code"),
+    ):
+        if type(value) is int and value:
+            return value
+        if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 5:
+            code = int(value)
+            if code:
+                return code
+    return {"rate_limit_error": 2062, "overloaded_error": 2064}.get(_str(error.get("type")))
+
+
 def _assert_provider_ok(body: dict[str, Any]) -> None:
-    code = _dict(body.get("base_resp")).get("status_code")
-    if code not in (None, 0) or body.get("error") is not None or body.get("type") == "error":
-        raise ProtocolError("generation provider returned an error")
+    code = provider_error_code(body)
+    raw_code = _dict(body.get("base_resp")).get("status_code")
+    if (
+        code is not None
+        or raw_code not in (None, 0)
+        or body.get("error") is not None
+        or body.get("type") == "error"
+    ):
+        raise ProtocolError("generation provider returned an error", code=code)
 
 
 def normalize_usage(protocol: GenerationProtocol, raw: object) -> dict[str, int]:

@@ -277,32 +277,33 @@ def _record_usage(
 ) -> None:
     """Persist provider-reported usage so spend is auditable (AHR-QSO-700 §5)."""
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO llm_usage (
-                id, content_item_id, operation, model, prompt_version,
-                prompt_tokens, completion_tokens, cached_tokens,
-                attempts, succeeded, latency_ms, model_config_version,
-                input_cny_per_million, cached_input_cny_per_million,
-                output_cny_per_million
-            ) VALUES (%s, %s, 'enrich', %s, %s, %s, %s, %s, %s, %s, %s,
-                      %s, %s, %s, %s)
-            """,
-            (
-                uuid.uuid4(),
-                item_id,
-                client.model_name,
-                prompt_version(),
-                usage.prompt_tokens,
-                usage.completion_tokens,
-                usage.cached_tokens,
-                usage.attempts,
-                succeeded,
-                usage.latency_ms,
-                client.model_config_version,
-                *client.price_snapshot,
-            ),
-        )
+        for model, row, row_succeeded in usage.rows(client, succeeded=succeeded):
+            cursor.execute(
+                """
+                INSERT INTO llm_usage (
+                    id, content_item_id, operation, model, prompt_version,
+                    prompt_tokens, completion_tokens, cached_tokens,
+                    attempts, succeeded, latency_ms, model_config_version,
+                    input_cny_per_million, cached_input_cny_per_million,
+                    output_cny_per_million
+                ) VALUES (%s, %s, 'enrich', %s, %s, %s, %s, %s, %s, %s, %s,
+                          %s, %s, %s, %s)
+                """,
+                (
+                    uuid.uuid4(),
+                    item_id,
+                    model.name,
+                    prompt_version(),
+                    row.prompt_tokens,
+                    row.completion_tokens,
+                    row.cached_tokens,
+                    row.attempts,
+                    row_succeeded,
+                    row.latency_ms,
+                    model.version,
+                    *model.prices,
+                ),
+            )
 
 
 def _mark_enrichment_failed(connection: Any, item_id: uuid.UUID, *, state: str, error: str) -> None:
@@ -474,7 +475,6 @@ async def process_pending(
 
     llm: LlmClient | None = client
     owns_client = False
-    model_name = ""
     if enrich and llm is None:
         try:
             llm = build_client_from_env()
@@ -485,10 +485,8 @@ async def process_pending(
             stats.llm_unavailable = True
             llm = None
 
-    if llm is not None:
-        model_name = llm.model_name
-        if owns_client:
-            await llm.__aenter__()
+    if llm is not None and owns_client:
+        await llm.__aenter__()
 
     try:
         with psycopg.connect(get_settings().database_url) as connection:
@@ -551,7 +549,7 @@ async def process_pending(
                         item_id,
                         result,
                         source_tier=source_tier,
-                        model_name=model_name,
+                        model_name=usage.model.name if usage.model else llm.model_name,
                         vocabulary=vocabulary,
                         basis="discovery_summary" if from_discovery else "body",
                     )

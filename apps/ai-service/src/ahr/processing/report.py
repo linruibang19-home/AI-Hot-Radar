@@ -320,8 +320,10 @@ async def build_report(
                 json_mode=True,
             )
             summary = ReportSummaryOutput.model_validate_json(raw).summary.strip()
-            model_name = client.model_name
-            model_config_version = client.model_config_version
+            model_name = usage.model.name if usage.model else client.model_name
+            model_config_version = (
+                usage.model.version if usage.model else client.model_config_version
+            )
             succeeded = True
         except (LlmUnavailableError, ValidationError, ValueError) as exc:
             # Invalid model output is untrusted. A deterministic digest is still
@@ -363,31 +365,32 @@ def _record_report_usage(
 ) -> None:
     """Record report-summary usage, including the selected model snapshot."""
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO llm_usage (
-                id, content_item_id, operation, model, prompt_version,
-                prompt_tokens, completion_tokens, cached_tokens,
-                attempts, succeeded, latency_ms, model_config_version,
-                input_cny_per_million, cached_input_cny_per_million,
-                output_cny_per_million
-            ) VALUES (%s, NULL, 'report', %s, %s, %s, %s, %s, %s, %s, %s,
-                      %s, %s, %s, %s)
-            """,
-            (
-                uuid.uuid4(),
-                client.model_name,
-                REPORT_PROMPT_VERSION,
-                usage.prompt_tokens,
-                usage.completion_tokens,
-                usage.cached_tokens,
-                max(usage.attempts, 1),
-                succeeded,
-                usage.latency_ms,
-                client.model_config_version,
-                *client.price_snapshot,
-            ),
-        )
+        for model, row, row_succeeded in usage.rows(client, succeeded=succeeded):
+            cursor.execute(
+                """
+                INSERT INTO llm_usage (
+                    id, content_item_id, operation, model, prompt_version,
+                    prompt_tokens, completion_tokens, cached_tokens,
+                    attempts, succeeded, latency_ms, model_config_version,
+                    input_cny_per_million, cached_input_cny_per_million,
+                    output_cny_per_million
+                ) VALUES (%s, NULL, 'report', %s, %s, %s, %s, %s, %s, %s, %s,
+                          %s, %s, %s, %s)
+                """,
+                (
+                    uuid.uuid4(),
+                    model.name,
+                    REPORT_PROMPT_VERSION,
+                    row.prompt_tokens,
+                    row.completion_tokens,
+                    row.cached_tokens,
+                    max(row.attempts, 1),
+                    row_succeeded,
+                    row.latency_ms,
+                    model.version,
+                    *model.prices,
+                ),
+            )
 
 
 def save_report(connection: Any, report: DailyReport) -> uuid.UUID:

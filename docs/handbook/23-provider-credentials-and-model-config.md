@@ -107,3 +107,12 @@ MiniMax 另接受同路径的官方 `api.minimaxi.com` 或 `api.minimax.io`。�
 | `/ops` 成本突然全变「历史 fallback」 | 新型号在 catalog 里缺价目列 |
 | 回答里出现 `<think>` | 剥离只处理响应开头；若模型把它放在中间，需要在 `llm.py` 补规则并加测试 |
 | 401 / 403 | `LLM_API_KEY` 与 `LLM_BASE_URL` 是否属于同一家 |
+
+## MiniMax 主用与 DeepSeek 备用
+
+在 MiniMax 官方端点已通过结构化和流式隔离验收后，使用部署环境中的
+`LLM_DEEPSEEK_FALLBACK_API_KEY` 启用 DeepSeek 备用。备用模型默认是
+`deepseek-v4-flash`，也可用 `LLM_DEEPSEEK_FALLBACK_MODEL` 选择模型目录中启用的 DeepSeek 模型。
+配置传入 AI Service、scheduler 和 pipeline；部署前用 DeepSeek 余额接口确认备用可用。
+额度耗尽及恢复条件见 [ADR-0040](../adr/0040-generation-failover-to-deepseek.md)。
+将备用密钥留空可恢复单供应商模式。
