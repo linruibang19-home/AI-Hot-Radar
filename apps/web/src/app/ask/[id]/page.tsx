@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import { AskPanel, type AnswerPayload } from "@/components/AskPanel";
 import { BackLink } from "@/components/BackLink";
+import { fetchSavedAnswer } from "@/lib/saved-answer";
 
 import type { Metadata } from "next";
 
@@ -20,13 +21,9 @@ import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL ?? "http://ai-service:8000";
-
 async function load(id: string): Promise<AnswerPayload | null> {
   try {
-    const response = await fetch(`${AI_SERVICE_URL}/rag/query/${encodeURIComponent(id)}`, {
-      cache: "no-store",
-    });
+    const response = await fetchSavedAnswer(id);
     if (!response.ok) return null;
     return (await response.json()) as AnswerPayload;
   } catch {
