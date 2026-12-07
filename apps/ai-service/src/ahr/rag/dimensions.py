@@ -40,6 +40,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ahr.rag.scoring import normalise_scores
+
 # §6 bounds every metadata adjustment. These sit at or below the boosts already
 # in fusion.py (+0.08 primary, -0.15 opinion-for-fact) for the same reason
 # recorded there: the first B3 run applied ±0.05-0.15 to scores whose entire
@@ -144,22 +146,6 @@ def identifier_fit(question: str, passage: str) -> float:
     return len(query_identifiers & identifiers(passage)) / len(query_identifiers)
 
 
-def _normalise(values: list[float]) -> list[float]:
-    """Map onto [0, 1]. A flat list becomes all-1.0, never all-0.
-
-    Same choice as `temporal._normalise`: collapsing ties to zero would hand
-    the whole decision to the adjustment, which is the opposite of a bounded
-    one.
-    """
-    if not values:
-        return []
-    low, high = min(values), max(values)
-    spread = high - low
-    if spread <= 0:
-        return [1.0] * len(values)
-    return [(value - low) / spread for value in values]
-
-
 def apply_dimensions(
     candidates: list[Candidate],
     *,
@@ -178,7 +164,7 @@ def apply_dimensions(
     if not candidates:
         return []
 
-    relevance = _normalise([c.relevance for c in candidates])
+    relevance = normalise_scores([c.relevance for c in candidates])
     adjusted: list[tuple[float, str]] = []
     for base, candidate in zip(relevance, candidates, strict=True):
         score = (

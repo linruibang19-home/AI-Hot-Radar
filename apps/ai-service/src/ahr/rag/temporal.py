@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from ahr.rag.scoring import normalise_scores
+
 # How much of the final score recency may account for, for freshness-seeking
 # queries. Deliberately a minority share: the answer still has to be relevant,
 # and a merely-recent passage must not outrank one that actually answers.
@@ -35,21 +37,6 @@ class Scored:
     key: str
     relevance: float
     published_at: datetime | None
-
-
-def _normalise(values: list[float]) -> list[float]:
-    """Map onto [0, 1]. A flat list becomes all-1.0 rather than all-0.
-
-    Collapsing ties to zero would let the recency term decide everything on the
-    (common) case where the reranker scores several passages identically.
-    """
-    if not values:
-        return []
-    low, high = min(values), max(values)
-    spread = high - low
-    if spread <= 0:
-        return [1.0] * len(values)
-    return [(value - low) / spread for value in values]
 
 
 def recency_scores(
@@ -105,7 +92,7 @@ def apply_temporal_fit(
     if not freshness_required:
         return [item.key for item in items]
 
-    relevance = _normalise([item.relevance for item in items])
+    relevance = normalise_scores([item.relevance for item in items])
     recency = recency_scores(items, window)
 
     blended = [
