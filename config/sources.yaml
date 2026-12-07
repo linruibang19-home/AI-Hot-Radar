@@ -1,5 +1,5 @@
 schema_version: 2
-registry_version: "2026-09-28.1"
+registry_version: "2026-12-07.1"
 project: AI Hot Radar
 
 # This registry separates discovery from document acquisition. A source is not
@@ -173,6 +173,7 @@ sources:
   - {id: meituan-tech, name: Meituan Technical Team, organization: Meituan, group: official_cn, region: cn, tier: primary, priority: P1, profile: rss_to_article, homepage_url: "https://tech.meituan.com/", discovery_url: "https://tech.meituan.com/rss.xml", content_access: full_article_extract, verification: protocol_guaranteed, enabled: true}
 
   # 3. Official SDKs, Agent/RAG frameworks, protocols, observability, and serving
+  - {id: openai-codex-cli-releases, name: OpenAI Codex CLI Releases, organization: OpenAI, group: github_release, region: global, tier: primary, priority: P1, profile: github_release_api, repository: openai/codex, discovery_url: "https://api.github.com/repos/openai/codex/releases/latest", content_access: full_release_text, verification: protocol_guaranteed, enabled: false}
   - {id: openai-python-releases, name: OpenAI Python SDK Releases, organization: OpenAI, group: github_release, region: global, tier: primary, priority: P0, profile: github_release_api, repository: openai/openai-python, content_access: full_release_text, verification: protocol_guaranteed, enabled: true}
   - {id: openai-node-releases, name: OpenAI Node SDK Releases, organization: OpenAI, group: github_release, region: global, tier: primary, priority: P0, profile: github_release_api, repository: openai/openai-node, content_access: full_release_text, verification: protocol_guaranteed, enabled: true}
   - {id: openai-java-releases, name: OpenAI Java SDK Releases, organization: OpenAI, group: github_release, region: global, tier: primary, priority: P0, profile: github_release_api, repository: openai/openai-java, content_access: full_release_text, verification: protocol_guaranteed, enabled: true}
