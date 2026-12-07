@@ -277,7 +277,8 @@ def _has_settled_daily(connection: Any, key: str) -> bool:
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT EXISTS (SELECT 1 FROM report"
-            " WHERE period_type = 'daily' AND period_key = %s AND status IN ('PUBLISHED', 'WITHDRAWN'))",
+            " WHERE period_type = 'daily' AND period_key = %s"
+            " AND status IN ('PUBLISHED', 'WITHDRAWN'))",
             (key,),
         )
         return bool(cursor.fetchone()[0])

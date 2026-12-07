@@ -119,26 +119,7 @@ jobs:
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid"; done
-          test "$(grep -h '^t    name: Web
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          # setup-node v6+ may enable npm caching from package metadata. Keep
-          # the previous workflow semantics explicit and avoid PR cache trust.
-          package-manager-cache: false
-      - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
- "$results"/* | wc -l)" -eq 3
+          test "$(grep -h -x t "$results"/* | wc -l)" -eq 3
           test "$(psql -X -v ON_ERROR_STOP=1 -Atc \
             "SELECT try_reserve_llm_standby_request('daily_report', 0);")" = f
           test "$(psql -X -v ON_ERROR_STOP=1 -Atc \
