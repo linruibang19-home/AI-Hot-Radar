@@ -274,17 +274,24 @@ test.describe("ask", () => {
     // 「那它呢」 three times with nothing saying what each was following up on,
     // and offered nothing to reopen.
     await page.locator(".ask-history summary").click();
-    const rows = page.locator(".ask-history-row");
-    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+    const thread = page.locator(".ask-history-row").first();
+    await expect(thread).toBeVisible({ timeout: 20_000 });
+    const title = await thread.locator(".ask-history-q").innerText();
+    const turnCount = Number.parseInt(
+      await thread.locator(".ask-history-meta").innerText(),
+      10,
+    );
+    expect(turnCount).toBeGreaterThan(0);
 
-    await rows.first().locator(".ask-history-head").click();
-    await expect(page.locator(".chat-turn").first()).toBeVisible({ timeout: 20_000 });
+    await thread.locator(".ask-history-head").click();
+    await expect(page.locator(".chat-turn")).toHaveCount(turnCount, { timeout: 20_000 });
     // Reopened into the box, not into an expander below it.
     await expect(page.locator(".ask-history-body")).toHaveCount(0);
     // And the list closes behind it: leaving it open puts a stack of other
     // conversations between the reopened answer and the next question.
     await expect(page.locator(".ask-history")).not.toHaveAttribute("open", "");
-    await expect(page.locator(".chat-status")).toContainText("上下文");
+    await expect(page.locator(".chat-head-topic")).toHaveText(title);
+    await expect(page.locator(".chat-head-count")).toHaveText(`${turnCount} 轮`);
   });
 
   test("starting a new conversation is a control, not a line of small print", async ({

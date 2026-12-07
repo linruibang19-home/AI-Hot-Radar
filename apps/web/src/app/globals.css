@@ -909,13 +909,6 @@ a {
   border-bottom: 1px solid var(--border);
 }
 
-.day-count {
-  font-weight: 400;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  margin-left: 8px;
-}
-
 .empty {
   background: var(--surface);
   border: 1px dashed var(--border);
@@ -942,10 +935,6 @@ a {
   line-height: 1.7;
 }
 
-.pager {
-  margin-top: 22px;
-}
-
 .button {
   display: inline-block;
   border: 1px solid var(--border);
@@ -958,32 +947,6 @@ a {
 .button:hover {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.topic-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 24px;
-}
-
-.topic-chip {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 999px;
-  padding: 6px 14px;
-  font-size: var(--fs-base);
-}
-
-.topic-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.topic-chip-count {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  margin-left: 5px;
 }
 
 .table {
