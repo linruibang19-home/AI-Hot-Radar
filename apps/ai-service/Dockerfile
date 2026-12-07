@@ -11,8 +11,6 @@ COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir .
 
-COPY tests ./tests
-
 # Test stage, not built by default. Exists so the suite runs on the same Python
 # and dependency set as production, and so `--network none` can be enforced:
 # AHR-QSO-700 §1 requires the suite to replay fixtures rather than contact live
@@ -24,6 +22,7 @@ COPY tests ./tests
 #   docker build --target test -t ahr-test apps/ai-service
 #   docker run --rm --network none -v "$PWD/config:/app/config:ro" ahr-test
 FROM base AS test
+COPY tests ./tests
 RUN pip install --no-cache-dir ".[dev]"
 CMD ["python", "-m", "pytest", "tests", "-q"]
 
