@@ -1,5 +1,6 @@
 import type { AnswerPayload, TraceRow } from "@/components/AskPanel";
 import { formatDateTime } from "@/lib/datetime";
+import { queryTypeLabel } from "@/lib/query-type-label";
 
 /**
  * One answer's whole pipeline, as one line you can open.
@@ -128,15 +129,6 @@ const CHANNELS: Record<string, string> = {
   sparse: "关键词",
   temporal: "时间窗",
   entity_temporal: "实体+时间",
-};
-
-const QUERY_TYPES: Record<string, string> = {
-  recent_updates: "最新动态",
-  timeline: "时间线",
-  comparison: "对比",
-  fact_check: "事实核查",
-  explainer: "原理解释",
-  abstention: "开放提问",
 };
 
 function rank(value: number | null) {
@@ -387,9 +379,7 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
             {turn.plan?.query_type && (
               <>
                 <dt>问题类型</dt>
-                <dd>
-                  {QUERY_TYPES[turn.plan.query_type] ?? turn.plan.query_type}
-                </dd>
+                <dd>{queryTypeLabel(turn.plan.query_type)}</dd>
               </>
             )}
             <dt>时间窗</dt>
