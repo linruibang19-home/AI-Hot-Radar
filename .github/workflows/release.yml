@@ -38,7 +38,8 @@ jobs:
       - name: Run full test stage with networking disabled
         run: |
           docker build --target test -t ahr-image-tests apps/ai-service
-          docker run --rm --network none -v "$PWD/config:/app/config:ro" ahr-image-tests
+          docker run --rm --network none -v "$PWD:/checkout:ro" -v "$PWD/config:/app/config:ro" ahr-image-tests \
+            sh -ec 'diff -qr /app/tests /checkout/apps/ai-service/tests; cd /checkout/apps/ai-service; python -m pytest -p no:cacheprovider tests -q'
       - name: Smoke candidate against isolated PostgreSQL and Redis
         run: |
           set -euo pipefail
