@@ -10,10 +10,10 @@
 | 配的是什么 | 来源 | 怎么改 |
 |---|---|---|
 | **用哪个模型** | `generation_model_config` 单行 + `generation_model_catalog` 价目 | 改数据库（迁移或一条 SQL） |
-| **发到哪、用哪把钥匙** | `LLM_BASE_URL` / `LLM_API_KEY` 环境变量 | 改 `infra/compose/.env` + 重启生成侧容器 |
+| **发到哪、用哪把钥匙** | `LLM_BASE_URL` / `LLM_API_KEY` 环境变量 | 改 `infra/compose/.env` + 重建生成侧容器 |
 
 这个分法不是设计出来的，是砍剩下的：模型那半在生产验证过（2026-08-11 从 `deepseek-chat`
-切到 `deepseek-v4-flash`，此后一直是它），凭证那半的写入界面没验证通过，被删了。
+切到 `deepseek-v4-flash`，2026-12-07 切到 `MiniMax-M4`），凭证那半的写入界面没验证通过，被删了。
 
 `generation_provider_config` 表还在，行内容是 `env://LLM_BASE_URL` 占位符，密文为 NULL。
 它现在只有回落语义：地址是占位符就用环境变量，密文是 NULL 就用环境变量。没有任何代码
@@ -48,12 +48,24 @@ SELECT model, count(*), min(created_at)::date, max(created_at)::date
 
 ## 4. 换密钥或换供应商
 
-SSH 到目标机，改 `infra/compose/.env` 的 `LLM_BASE_URL` / `LLM_API_KEY`，重启
+SSH 到目标机，改 `infra/compose/.env` 的 `LLM_BASE_URL` / `LLM_API_KEY`，重建
 `ai-service`、`pipeline`、`scheduler`。这是 ADR-0032 当初想消灭的流程，ADR-0033 明确接受了
 它回来 —— 换密钥是低频动作，不值得一个常驻的写入面。
 
-只接**官方 OpenAI 兼容端点**。中转站是记录在案的负结果，原因见 ADR-0032 的「备选」：
-路径约定不统一，而填错地址的表现是 `200 text/html`，看起来像成功。
+默认 `LLM_API_PROTOCOL=chat_completions`，保留原有配置，例如 DeepSeek 基础 URL
+`https://api.deepseek.com`。MiniMax 官方协议新增以下可选值；填基础地址，不附加完整资源路径：
+
+| `LLM_API_PROTOCOL` | 中国区基础地址 | 客户端追加 |
+|---|---|---|
+| `chat_completions` | `https://api.minimax.cn/v1` | `/chat/completions` |
+| `anthropic_messages` | `https://api.minimax.cn/anthropic` | `/v1/messages` |
+| `openai_responses` | `https://api.minimax.cn/v1` | `/responses` |
+
+MiniMax 另接受同路径的官方 `api.minimaxi.com` 或 `api.minimax.io`。新协议不允许自定义中转
+地址或跟随重定向；更换协议必须重建使用该环境配置的生成侧容器。模型选择仍以 PostgreSQL 为准；
+新增型号及价目另行审核，不会因设置协议自动登记。先用单独的获准凭据与合成提示验证 JSON
+和 SSE，未验收前不要切生产。凭据不进 Git 或 Actions 日志。
+详见 [ADR-0039](../adr/0039-opt-in-minimax-generation-protocols.md)；任意中转站依然不在范围内。
 
 ## 5. 推理模型：`<think>` 会被剥掉
 
@@ -95,3 +107,49 @@ SSH 到目标机，改 `infra/compose/.env` 的 `LLM_BASE_URL` / `LLM_API_KEY`�
 | `/ops` 成本突然全变「历史 fallback」 | 新型号在 catalog 里缺价目列 |
 | 回答里出现 `<think>` | 剥离只处理响应开头；若模型把它放在中间，需要在 `llm.py` 补规则并加测试 |
 | 401 / 403 | `LLM_API_KEY` 与 `LLM_BASE_URL` 是否属于同一家 |
+
+## MiniMax 主用与 DeepSeek 备用
+
+在 MiniMax 官方端点已通过结构化和流式隔离验收后，使用部署环境中的
+`LLM_DEEPSEEK_FALLBACK_API_KEY` 启用 DeepSeek 备用。备用模型默认是
+`deepseek-v4-flash`，也可用 `LLM_DEEPSEEK_FALLBACK_MODEL` 选择模型目录中启用的 DeepSeek 模型。
+配置传入 AI Service、scheduler 和 pipeline；部署前用 DeepSeek 余额接口确认备用可用。
+额度耗尽及恢复条件见 [ADR-0040](../adr/0040-generation-failover-to-deepseek.md)。
+将备用密钥留空可恢复单供应商模式。
+
+### 只读核验
+
+1. 在服务器核对仓库的 `git rev-parse HEAD` 和运行容器的镜像标签。公开运行状态见
+   [运行状态](https://aihotradar.online/ops)，部署记录见 [生产基线](../status/current/production-baseline.md)。
+2. 从 PostgreSQL 的 `generation_model_config` 确认默认模型和版本，再按切换时间核对实际用量。
+   下面以 2026-12-07 的切换为例，后续核验时替换时间。
+
+   ```sql
+   BEGIN READ ONLY;
+   SELECT operation, model,
+          count(*) FILTER (WHERE succeeded) AS succeeded_count,
+          count(*) FILTER (WHERE NOT succeeded) AS failed_count,
+          max(created_at) AS last_used_at
+   FROM llm_usage
+   WHERE created_at >= TIMESTAMPTZ '2026-12-07 02:11:34+08'
+   GROUP BY operation, model
+   ORDER BY operation, model;
+   COMMIT;
+   ```
+
+3. 用 `content_item.model_name`、`selection_record.reason_model`、`report.model_name`
+   和问答引用交叉核对产物。要确认生产真正触发主备切换，还需在同一运行窗口核对
+   MiniMax 的可切换失败、DeepSeek 成功以及恢复后的 MiniMax 成功。隔离测试结果单独记录。
+
+### 回滚
+
+- **仅恢复 DeepSeek 单供应商**：可继续使用现有镜像。用受控配置恢复官方 DeepSeek 地址、
+  主用凭据与 `chat_completions` 协议，将 PostgreSQL 默认模型切回 `deepseek-v4-flash` 并递增配置版本。
+  重建 AI Service、Pipeline 和 Scheduler 后检查新调用的实际模型。
+- **同时回退应用镜像**：本次上线前的版本为
+  `80875be37d8c62359881cdbda9736902e0cfa08c`，对应三张镜像已在生产服务器核对存在。
+  先确认该版本与当前 Flyway 版本兼容，准备上一步的 DeepSeek 单供应商配置。将服务器 checkout
+  和 `IMAGE_TAG` 配对到目标 SHA，再按 [部署与回滚手册](14-deployment-security-ops.md)
+  通过 [部署脚本](../../infra/scripts/deploy-production.sh)发布。
+- 回滚后用 [生产 smoke 脚本](../../infra/scripts/smoke-production.sh)检查应用，
+  再抽查 `llm_usage`、已发布报告和可回跳的问答引用。凭据通过服务器受控配置恢复。

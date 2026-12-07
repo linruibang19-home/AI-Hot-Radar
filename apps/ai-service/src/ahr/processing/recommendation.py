@@ -103,7 +103,11 @@ async def write_reason(
     )
 
     text, usage = await client.summarize(system_prompt=SYSTEM_PROMPT, user_prompt=prompt)
-    return RecommendationResult(reason=_clean(text), usage=usage, model=client.model_name)
+    return RecommendationResult(
+        reason=_clean(text),
+        usage=usage,
+        model=usage.model.name if usage.model else client.model_name,
+    )
 
 
 def _pending_selections(connection: Any, limit: int, force: bool) -> list[tuple[Any, ...]]:
@@ -174,31 +178,33 @@ async def backfill_reasons(
                 """,
                 (result.reason[:600], RECOMMENDATION_PROMPT_VERSION, result.model, selection_id),
             )
-            cursor.execute(
-                """
-                INSERT INTO llm_usage (
-                    id, content_item_id, operation, model, prompt_version,
-                    prompt_tokens, completion_tokens, cached_tokens,
-                    attempts, succeeded, latency_ms, model_config_version,
-                    input_cny_per_million, cached_input_cny_per_million,
-                    output_cny_per_million
-                ) VALUES (%s, %s, 'recommend', %s, %s, %s, %s, %s, %s, TRUE, %s,
-                          %s, %s, %s, %s)
-                """,
-                (
-                    uuid.uuid4(),
-                    item_id,
-                    result.model,
-                    RECOMMENDATION_PROMPT_VERSION,
-                    result.usage.prompt_tokens,
-                    result.usage.completion_tokens,
-                    result.usage.cached_tokens,
-                    result.usage.attempts,
-                    result.usage.latency_ms,
-                    client.model_config_version,
-                    *client.price_snapshot,
-                ),
-            )
+            for model, row, row_succeeded in result.usage.rows(client):
+                cursor.execute(
+                    """
+                    INSERT INTO llm_usage (
+                        id, content_item_id, operation, model, prompt_version,
+                        prompt_tokens, completion_tokens, cached_tokens,
+                        attempts, succeeded, latency_ms, model_config_version,
+                        input_cny_per_million, cached_input_cny_per_million,
+                        output_cny_per_million
+                    ) VALUES (%s, %s, 'recommend', %s, %s, %s, %s, %s, %s, %s, %s,
+                              %s, %s, %s, %s)
+                    """,
+                    (
+                        uuid.uuid4(),
+                        item_id,
+                        model.name,
+                        RECOMMENDATION_PROMPT_VERSION,
+                        row.prompt_tokens,
+                        row.completion_tokens,
+                        row.cached_tokens,
+                        row.attempts,
+                        row_succeeded,
+                        row.latency_ms,
+                        model.version,
+                        *model.prices,
+                    ),
+                )
         connection.commit()
 
         written += 1

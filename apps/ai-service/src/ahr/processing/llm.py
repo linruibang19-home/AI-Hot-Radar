@@ -8,17 +8,29 @@ letter rather than being written as free text.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, aclosing, suppress
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
 from pydantic import ValidationError
 
+from ahr.processing.llm_protocol import (
+    GenerationProtocol,
+    GenerationRequest,
+    GenerationStream,
+    ProtocolError,
+    build_generation_request,
+    completion,
+    provider_error_code,
+)
+from ahr.processing.llm_routing import GenerationCooldown
 from ahr.processing.schemas import (
     PROMPT_VERSION,
     REPAIR_PROMPT,
@@ -145,8 +157,21 @@ class LlmUnavailableError(RuntimeError):
     """
 
 
+class _ProviderFailure(LlmUnavailableError):
+    def __init__(self, message: str, *, cooldown: int = 0) -> None:
+        super().__init__(message)
+        self.cooldown = cooldown
+
+
 class EnrichmentSchemaError(RuntimeError):
     """The model answered but the answer does not satisfy the contract."""
+
+
+@dataclass(frozen=True)
+class ModelSnapshot:
+    name: str
+    version: int | None
+    prices: tuple[float | None, float | None, float | None]
 
 
 @dataclass
@@ -162,6 +187,44 @@ class TokenUsage:
     cached_tokens: int = 0
     attempts: int = 0
     latency_ms: int = 0
+    model: ModelSnapshot | None = None
+    _by_model: dict[ModelSnapshot, TokenUsage] = field(default_factory=dict, repr=False)
+
+    def _sum(self, other: TokenUsage) -> None:
+        self.prompt_tokens += other.prompt_tokens
+        self.completion_tokens += other.completion_tokens
+        self.cached_tokens += other.cached_tokens
+        self.attempts += other.attempts
+        self.latency_ms += other.latency_ms
+
+    def merge(self, other: TokenUsage) -> None:
+        """Add auxiliary work while preserving the model that generated the main result."""
+        self._sum(other)
+        for model, row in other._by_model.items():
+            total = self._by_model.setdefault(model, TokenUsage())
+            total._sum(row)
+            if row.model is not None:
+                total.model = model
+
+    def account(self, model: ModelSnapshot, attempt: TokenUsage, *, completed: bool) -> None:
+        if attempt.attempts:
+            self._sum(attempt)
+            row = self._by_model.setdefault(model, TokenUsage())
+            row._sum(attempt)
+            if completed:
+                row.model = model
+        if completed:
+            self.model = model
+
+    def rows(
+        self, client: LlmClient, *, succeeded: bool = True
+    ) -> list[tuple[ModelSnapshot, TokenUsage, bool]]:
+        if not self._by_model:
+            return [(_snapshot(client), self, succeeded)]
+        return [
+            (model, row, row.model is not None and (succeeded or model != self.model))
+            for model, row in self._by_model.items()
+        ]
 
     def add(self, payload: dict[str, Any] | None, *, elapsed_ms: int) -> None:
         self.attempts += 1
@@ -186,6 +249,73 @@ class LlmConfig:
     input_cny_per_million: float | None = None
     cached_input_cny_per_million: float | None = None
     output_cny_per_million: float | None = None
+    protocol: GenerationProtocol = GenerationProtocol.CHAT
+    total_timeout: float | None = None
+
+
+def _http_error(status: int, *, stream: bool) -> str:
+    kind = {
+        401: "provider_auth_failed",
+        402: "insufficient_balance",
+        403: "provider_auth_failed",
+        404: "provider_endpoint_not_found",
+        429: "provider_rate_limited",
+    }.get(status, "provider_unavailable" if status >= 500 else "provider_rejected")
+    operation = "stream" if stream else "request"
+    return f"provider rejected {operation}: {status} ({kind})"
+
+
+_MINIMAX_COOLDOWNS = {
+    1001: 30,
+    1002: 60,
+    1008: 300,
+    1024: 30,
+    1033: 30,
+    2053: 300,
+    2056: 300,
+    2062: 60,
+    2064: 30,
+    2066: 30,
+    2067: 300,
+}
+
+
+def _cooldown(*, status: int | None = None, code: int | None = None, retry_after: str = "") -> int:
+    if code is not None:
+        delay = _MINIMAX_COOLDOWNS.get(code, 0)
+    elif status == 429:
+        delay = 60
+    elif status is not None and status >= 500:
+        delay = 30
+    else:
+        delay = 0
+    if delay and retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 6:
+        delay = max(delay, min(int(retry_after), 7 * 24 * 60 * 60))
+    return delay
+
+
+def _response_failure(response: httpx.Response, *, minimax: bool, stream: bool) -> _ProviderFailure:
+    code = None
+    if minimax:
+        with suppress(ValueError, httpx.ResponseNotRead):
+            code = provider_error_code(response.json())
+    message = _http_error(response.status_code, stream=stream)
+    return _ProviderFailure(
+        f"{message} (code {code})" if code is not None else message,
+        cooldown=_cooldown(
+            status=response.status_code,
+            code=code,
+            retry_after=response.headers.get("retry-after", "").strip(),
+        ),
+    )
+
+
+def _protocol_failure(exc: ProtocolError, *, minimax: bool) -> _ProviderFailure:
+    code = exc.code if minimax else None
+    return _ProviderFailure(
+        f"{exc} (code {code})" if code is not None else str(exc),
+        cooldown=_cooldown(code=code),
+    )
 
 
 def _strip_code_fence(text: str) -> str:
@@ -216,7 +346,7 @@ def _drop_response_format_echo(text: str) -> str:
 
 
 class LlmClient:
-    """Chat-completions client for OpenAI-compatible providers (DeepSeek)."""
+    """Common generation client; business services are independent of the wire protocol."""
 
     def __init__(self, config: LlmConfig, *, client: httpx.AsyncClient | None = None) -> None:
         self._config = config
@@ -255,52 +385,70 @@ class LlmClient:
         if self._client is None:
             raise RuntimeError("LlmClient must be used as an async context manager")
 
-        payload: dict[str, Any] = {
-            "model": self._config.model,
-            "messages": messages,
-            "temperature": self._config.temperature if temperature is None else temperature,
-            "stream": False,
-        }
-        if self._config.model.startswith("deepseek-v4-"):
-            # V4 defaults to thinking. ADR-0027 keeps it explicitly disabled
-            # until its different latency, pricing and JSON behaviour have a
-            # dedicated regression rather than changing them with a model name.
-            payload["thinking"] = {"type": "disabled"}
-        if json_mode:
-            # Providers that support it return strict JSON; others ignore it and
-            # the fence-stripping fallback handles the difference. Prose calls
-            # must not set it, or the model wraps the summary in a JSON object.
-            payload["response_format"] = {"type": "json_object"}
-
-        last_error: Exception | None = None
+        request = self._request(
+            messages, stream=False, json_mode=json_mode, temperature=temperature
+        )
+        last_error = _ProviderFailure("provider unavailable")
         for _attempt in range(self._config.max_attempts):
             started = time.monotonic()
             try:
-                response = await self._client.post(
-                    f"{self._config.base_url.rstrip('/')}/chat/completions", json=payload
-                )
-            except httpx.HTTPError as exc:
-                last_error = exc
+                async with asyncio.timeout(self._config.total_timeout):
+                    response = await self._client.post(
+                        request.url, json=request.payload, follow_redirects=False
+                    )
+            except (httpx.HTTPError, TimeoutError):
+                last_error = _ProviderFailure("provider network request failed", cooldown=30)
                 usage.add(None, elapsed_ms=int((time.monotonic() - started) * 1000))
                 continue
 
-            if response.status_code == 429 or response.status_code >= 500:
-                last_error = LlmUnavailableError(f"provider returned {response.status_code}")
-                continue
-            if response.status_code >= 400:
-                # 4xx other than 429 will not succeed on retry.
-                raise LlmUnavailableError(
-                    f"provider rejected request: {response.status_code} {response.text[:200]}"
-                )
+            status = response.status_code
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            if status >= 300:
+                last_error = _response_failure(response, minimax=request.strict, stream=False)
+                usage.add(None, elapsed_ms=elapsed_ms)
+                if last_error.cooldown and (status == 429 or status >= 500):
+                    continue
+                raise last_error
 
-            body = response.json()
-            usage.add(body.get("usage"), elapsed_ms=int((time.monotonic() - started) * 1000))
-            content = strip_reasoning_prefix(str(body["choices"][0]["message"]["content"]))
-            return _drop_response_format_echo(content) if json_mode else content
+            try:
+                body = response.json()
+            except ValueError:
+                usage.add(None, elapsed_ms=elapsed_ms)
+                raise LlmUnavailableError("generation provider did not return JSON") from None
+            try:
+                content, counts = completion(self._config.protocol, body, strict=request.strict)
+            except ProtocolError as exc:
+                usage.add(None, elapsed_ms=elapsed_ms)
+                raise _protocol_failure(exc, minimax=request.strict) from None
+            usage.add(counts, elapsed_ms=elapsed_ms)
+            content = strip_reasoning_prefix(content)
+            return _drop_response_format_echo(content) if request.sent_json_format else content
 
-        raise LlmUnavailableError(
-            f"llm unavailable after {self._config.max_attempts} attempts: {last_error}"
+        raise _ProviderFailure(
+            f"llm unavailable after {self._config.max_attempts} attempts: {last_error}",
+            cooldown=last_error.cooldown,
         )
+
+    def _request(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        stream: bool,
+        json_mode: bool,
+        temperature: float | None = None,
+    ) -> GenerationRequest:
+        try:
+            return build_generation_request(
+                self._config.base_url,
+                self._config.model,
+                self._config.protocol,
+                messages,
+                stream=stream,
+                json_mode=json_mode,
+                temperature=self._config.temperature if temperature is None else temperature,
+            )
+        except ProtocolError as exc:
+            raise LlmUnavailableError(str(exc)) from None
 
     @property
     def model_name(self) -> str:
@@ -351,7 +499,7 @@ class LlmClient:
         user_prompt: str,
         usage: TokenUsage,
         json_mode: bool = False,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         """`summarize`, delivered as it is produced.
 
         Yields content deltas as the provider sends them, with one exception: a
@@ -369,69 +517,77 @@ class LlmClient:
         if self._client is None:
             raise RuntimeError("LlmClient must be used as an async context manager")
 
-        payload: dict[str, Any] = {
-            "model": self._config.model,
-            "messages": [
+        request = self._request(
+            [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": self._config.temperature,
-            "stream": True,
-            # Providers only report token counts on the final chunk when asked.
-            # Without this the cost of every streamed answer would be invisible,
-            # and `llm_usage` is meant to hold provider-reported numbers rather
-            # than estimates.
-            "stream_options": {"include_usage": True},
-        }
-        if self._config.model.startswith("deepseek-v4-"):
-            payload["thinking"] = {"type": "disabled"}
-        if json_mode:
-            payload["response_format"] = {"type": "json_object"}
-
+            stream=True,
+            json_mode=json_mode,
+        )
         started = time.monotonic()
         reasoning = _ReasoningPrefixFilter()
+        wire = GenerationStream(self._config.protocol, strict=request.strict)
+        emitted = False
         try:
-            async with self._client.stream(
-                "POST", f"{self._config.base_url.rstrip('/')}/chat/completions", json=payload
-            ) as response:
-                if response.status_code >= 400:
-                    body = (await response.aread())[:200].decode("utf-8", "replace")
-                    raise LlmUnavailableError(
-                        f"provider rejected stream: {response.status_code} {body}"
-                    )
+            async with (
+                asyncio.timeout(self._config.total_timeout),
+                self._client.stream(
+                    "POST", request.url, json=request.payload, follow_redirects=False
+                ) as response,
+            ):
+                if response.status_code >= 300:
+                    if request.strict:
+                        # HTTP errors may carry the more specific MiniMax quota code in JSON.
+                        body = bytearray()
+                        async for part in response.aiter_bytes():
+                            if len(body) + len(part) > 8192:
+                                break
+                            body.extend(part)
+                        response = httpx.Response(
+                            response.status_code, headers=response.headers, content=bytes(body)
+                        )
+                    raise _response_failure(response, minimax=request.strict, stream=True)
+                content_type = response.headers.get("content-type", "").split(";", 1)[0].strip()
+                if request.strict and content_type.lower() != "text/event-stream":
+                    raise LlmUnavailableError("generation provider did not return an SSE stream")
 
                 async for line in response.aiter_lines():
-                    if not line.startswith("data: "):
+                    if not line.startswith("data:"):
                         continue
-                    data = line[6:].strip()
+                    data = line[5:].strip()
                     if data == "[DONE]":
+                        wire.end_of_stream_marker()
                         break
                     try:
                         chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        # A malformed frame is not worth failing the answer over;
-                        # the caller validates the assembled result regardless.
+                    except ValueError:
+                        if request.strict:
+                            raise ProtocolError(
+                                "generation stream contained invalid JSON"
+                            ) from None
                         continue
+                    piece = wire.feed(chunk)
+                    if piece and (visible := reasoning.feed(piece)):
+                        emitted = emitted or bool(visible.strip())
+                        yield visible
+                    if wire.done:
+                        break
 
-                    if chunk.get("usage"):
-                        usage.add(chunk["usage"], elapsed_ms=0)
-
-                    for choice in chunk.get("choices") or []:
-                        piece = (choice.get("delta") or {}).get("content")
-                        if piece:
-                            visible = reasoning.feed(str(piece))
-                            if visible:
-                                yield visible
-
+                wire.finish()
                 trailing = reasoning.finish()
+                if request.strict and not (emitted or trailing.strip()):
+                    raise ProtocolError("generation stream contained no visible text")
                 if trailing:
                     yield trailing
-        except httpx.HTTPError as exc:
-            raise LlmUnavailableError(f"llm stream failed: {exc}") from exc
+        except ProtocolError as exc:
+            raise _protocol_failure(exc, minimax=request.strict) from None
+        except (httpx.HTTPError, TimeoutError):
+            raise _ProviderFailure(
+                "generation stream network request failed", cooldown=30
+            ) from None
         finally:
-            usage.latency_ms += int((time.monotonic() - started) * 1000)
-            if not usage.attempts:
-                usage.attempts = 1
+            usage.add(wire.usage, elapsed_ms=int((time.monotonic() - started) * 1000))
 
     async def enrich(
         self, *, title: str, body_text: str, source_name: str, discovery_only: bool = False
@@ -484,6 +640,126 @@ class LlmClient:
             raise EnrichmentSchemaError(
                 f"schema validation failed after one repair: {second_error}"
             ) from second_error
+
+
+def _snapshot(client: LlmClient) -> ModelSnapshot:
+    return ModelSnapshot(client.model_name, client.model_config_version, client.price_snapshot)
+
+
+class FailoverLlmClient(LlmClient):
+    """Keep caller contracts while routing an unpublished generation once if needed."""
+
+    def __init__(
+        self, primary: LlmClient, standby: LlmClient, cooldown: GenerationCooldown
+    ) -> None:
+        super().__init__(primary._config)
+        self._primary = primary
+        self._standby = standby
+        self._cooldown = cooldown
+        self._stack = AsyncExitStack()
+
+    async def __aenter__(self) -> LlmClient:
+        async with AsyncExitStack() as entering:
+            entering.push_async_callback(self._cooldown.aclose)
+            await entering.enter_async_context(self._primary)
+            await entering.enter_async_context(self._standby)
+            self._stack = entering.pop_all()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._stack.aclose()
+
+    async def _complete(
+        self,
+        messages: list[dict[str, str]],
+        usage: TokenUsage,
+        *,
+        json_mode: bool = True,
+        temperature: float | None = None,
+    ) -> str:
+        choice = await self._cooldown.choose()
+        if choice.primary:
+            attempt = TokenUsage()
+            completed = False
+            delay = 0
+            try:
+                result = await self._primary._complete(
+                    messages, attempt, json_mode=json_mode, temperature=temperature
+                )
+                completed = True
+                return result
+            except _ProviderFailure as exc:
+                delay = exc.cooldown
+                if not delay:
+                    raise
+                logger.warning("primary generation paused; trying standby: %s", exc)
+            finally:
+                usage.account(_snapshot(self._primary), attempt, completed=completed)
+                await self._cooldown.finish(choice, delay=delay, recovered=completed)
+
+        attempt = TokenUsage()
+        completed = False
+        try:
+            result = await self._standby._complete(
+                messages, attempt, json_mode=json_mode, temperature=temperature
+            )
+            completed = True
+            return result
+        finally:
+            usage.account(_snapshot(self._standby), attempt, completed=completed)
+
+    async def stream_summarize(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        usage: TokenUsage,
+        json_mode: bool = False,
+    ) -> AsyncGenerator[str, None]:
+        choice = await self._cooldown.choose()
+        if choice.primary:
+            attempt = TokenUsage()
+            emitted = completed = False
+            delay = 0
+            try:
+                async with aclosing(
+                    self._primary.stream_summarize(
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        usage=attempt,
+                        json_mode=json_mode,
+                    )
+                ) as stream:
+                    async for piece in stream:
+                        emitted = True
+                        yield piece
+                completed = True
+                return
+            except _ProviderFailure as exc:
+                delay = exc.cooldown
+                if emitted or not delay:
+                    raise
+                logger.warning("primary generation stream paused; trying standby: %s", exc)
+            finally:
+                usage.account(_snapshot(self._primary), attempt, completed=completed)
+                await self._cooldown.finish(choice, delay=delay, recovered=completed)
+
+        attempt = TokenUsage()
+        completed = False
+        try:
+            async with aclosing(
+                self._standby.stream_summarize(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    usage=attempt,
+                    json_mode=json_mode,
+                )
+            ) as stream:
+                async for piece in stream:
+                    yield piece
+            completed = True
+        finally:
+            usage.account(_snapshot(self._standby), attempt, completed=completed)
 
 
 def _decrypt_credential(payload: str) -> str:
@@ -578,6 +854,55 @@ def build_client_from_env() -> LlmClient:
 
         database_url = get_settings().database_url
     model = os.environ.get("LLM_MODEL", "").strip()
+    fallback_key = os.environ.get("LLM_DEEPSEEK_FALLBACK_API_KEY", "").strip()
+    fallback_model = (
+        os.environ.get("LLM_DEEPSEEK_FALLBACK_MODEL", "").strip() or "deepseek-v4-flash"
+    )
+    try:
+        protocol = GenerationProtocol(
+            os.environ.get("LLM_API_PROTOCOL", "").strip() or GenerationProtocol.CHAT
+        )
+    except ValueError:
+        raise LlmUnavailableError("unsupported LLM_API_PROTOCOL") from None
+
+    def configured_fallback(url: str) -> bool:
+        return bool(fallback_key) and url.rstrip("/") in {
+            f"https://{host}{prefix}"
+            for host in ("api.minimax.cn", "api.minimaxi.com", "api.minimax.io")
+            for prefix in ("/v1", "/anthropic")
+        }
+
+    def create(primary: LlmConfig, rates: tuple[Any, ...] | None = None) -> LlmClient:
+        if not configured_fallback(primary.base_url):
+            return LlmClient(primary)
+        if not fallback_model.startswith("deepseek-"):
+            logger.warning("generation standby requires a DeepSeek model; standby disabled")
+            return LlmClient(primary)
+        if database_url and rates is None:
+            logger.warning(
+                "generation standby model missing from enabled catalog; standby disabled"
+            )
+            return LlmClient(primary)
+        from ahr.config import get_settings
+
+        fallback = LlmConfig(
+            base_url="https://api.deepseek.com",
+            api_key=fallback_key,
+            model=fallback_model,
+            max_attempts=1,
+            total_timeout=70.0,
+            model_config_version=primary.model_config_version,
+            input_cny_per_million=float(rates[0]) if rates else None,
+            cached_input_cny_per_million=float(rates[1]) if rates else None,
+            output_cny_per_million=float(rates[2]) if rates else None,
+        )
+        namespace = str(primary.model_config_version or 0)
+        cooldown = GenerationCooldown(get_settings().redis_url, namespace=namespace)
+        return FailoverLlmClient(
+            LlmClient(replace(primary, max_attempts=1, total_timeout=70.0)),
+            LlmClient(fallback),
+            cooldown,
+        )
 
     if database_url:
         try:
@@ -600,6 +925,17 @@ def build_client_from_env() -> LlmClient:
                     """
                 )
                 row = cursor.fetchone()
+                rates = None
+                if configured_fallback(base_url):
+                    cursor.execute(
+                        """
+                        SELECT input_cny_per_million, cached_input_cny_per_million,
+                               output_cny_per_million
+                          FROM generation_model_catalog WHERE model_id=%s AND enabled
+                        """,
+                        (fallback_model,),
+                    )
+                    rates = cursor.fetchone()
         except psycopg.Error as exc:
             raise LlmUnavailableError(f"generation model setting unavailable: {exc}") from exc
         if row is None:
@@ -613,16 +949,18 @@ def build_client_from_env() -> LlmClient:
                 "or set LLM_BASE_URL and LLM_API_KEY"
             )
         model = str(row[0])
-        return LlmClient(
+        return create(
             LlmConfig(
                 base_url=base_url,
                 api_key=api_key,
                 model=model,
+                protocol=protocol,
                 model_config_version=int(row[1]),
                 input_cny_per_million=float(row[2]),
                 cached_input_cny_per_million=float(row[3]),
                 output_cny_per_million=float(row[4]),
-            )
+            ),
+            rates,
         )
 
     if not (base_url and api_key):
@@ -630,7 +968,7 @@ def build_client_from_env() -> LlmClient:
     if not model:
         raise LlmUnavailableError("LLM_MODEL must be set when DATABASE_URL is absent")
 
-    return LlmClient(LlmConfig(base_url=base_url, api_key=api_key, model=model))
+    return create(LlmConfig(base_url=base_url, api_key=api_key, model=model, protocol=protocol))
 
 
 def prompt_version() -> str:
