@@ -31,6 +31,7 @@ from ahr.processing.llm import (
     EnrichmentSchemaError,
     LlmClient,
     LlmUnavailableError,
+    StandbyDeferredError,
     TokenUsage,
     build_client_from_env,
     prompt_version,
@@ -84,6 +85,7 @@ class ProcessStats:
     completion_tokens: int = 0
     cached_tokens: int = 0
     llm_unavailable: bool = False
+    llm_deferred: bool = False
 
 
 def chunk_revision(connection: Any, revision_id: uuid.UUID, body: str) -> int:
@@ -560,6 +562,11 @@ async def process_pending(
                         connection, item_id, state="DEAD_LETTER", error=str(exc)
                     )
                     stats.enrich_failed += 1
+                except StandbyDeferredError:
+                    stats.llm_deferred = True
+                    connection.commit()
+                    logger.info("enrichment deferred while paid standby is restricted")
+                    break
                 except LlmUnavailableError as exc:
                     _mark_enrichment_failed(connection, item_id, state="FAILED", error=str(exc))
                     stats.enrich_failed += 1

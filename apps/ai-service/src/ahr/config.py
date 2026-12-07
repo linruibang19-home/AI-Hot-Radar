@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +52,9 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://ai_hot_radar:change-me@postgres:5432/ai_hot_radar"
     redis_url: str = "redis://redis:6379/0"
+
+    llm_deepseek_fallback_answer_daily_requests: int = Field(default=10, ge=0)
+    llm_deepseek_fallback_report_daily_requests: int = Field(default=2, ge=0)
 
     # AHR-ARCH-200 §5: every external call is bounded. Values are seconds.
     http_connect_timeout: float = 5.0

@@ -117,6 +117,24 @@ MiniMax 另接受同路径的官方 `api.minimaxi.com` 或 `api.minimax.io`。�
 额度耗尽及恢复条件见 [ADR-0040](../adr/0040-generation-failover-to-deepseek.md)。
 将备用密钥留空可恢复单供应商模式。
 
+
+### 备用调用预算
+
+[ADR-0041](../adr/0041-deepseek-standby-budget.md) 规定两类备用日额度，时区为北京时间。
+
+| 环境变量 | 默认值 | 用途 |
+|---|---:|---|
+| `LLM_DEEPSEEK_FALLBACK_ANSWER_DAILY_REQUESTS` | 10 | 在线回答及必要的数值审计调用 |
+| `LLM_DEEPSEEK_FALLBACK_REPORT_DAILY_REQUESTS` | 2 | 尚未发布的到期日报 |
+
+设置为 0 关闭对应类型的备用。每次备用发送前原子记账，失败或超时的请求仍占用次数。
+配置数值限制的是请求数，实际 token 和计价仍从 `llm_usage` 核对。部署前应由 Flyway 应用 V028；
+生产的预算表不可访问时，生成侧保守地停用付费备用。排查余量可只读查看
+`llm_standby_daily_budget` 的 `budget_date`、`purpose` 和 `used_requests`。
+
+MiniMax 冷却期间，结构化、精选推荐和已发布报告的刷新延后，采集、切块和向量索引继续。
+到期日报取不到额度时走确定性摘要及原发布门禁。冷却结束后仍由下一次真实任务统一探测 MiniMax。
+
 ### 只读核验
 
 1. 在服务器核对仓库的 `git rev-parse HEAD` 和运行容器的镜像标签。公开运行状态见

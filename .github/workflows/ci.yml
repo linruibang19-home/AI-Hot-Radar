@@ -98,6 +98,35 @@ jobs:
           test "$(PGPASSWORD=change-me psql -h localhost -U ai_hot_radar -d ai_hot_radar -Atc \
             "SELECT to_regclass('public.content_item') IS NOT NULL;")" = t
 
+      - name: Verify standby budget accounting under concurrent requests
+        env:
+          PGHOST: localhost
+          PGUSER: ai_hot_radar
+          PGDATABASE: ai_hot_radar
+          PGPASSWORD: change-me
+        run: |
+          set -euo pipefail
+          results=$(mktemp -d)
+          psql -X -v ON_ERROR_STOP=1 -Atc "
+            INSERT INTO llm_standby_daily_budget VALUES (
+              (statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date - 1,
+              'answer', 99
+            );" >/dev/null
+          pids=()
+          for attempt in {1..12}; do
+            psql -X -v ON_ERROR_STOP=1 -Atc \
+              "SELECT try_reserve_llm_standby_request('answer', 3);" > "$results/$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(grep -h -x t "$results"/* | wc -l)" -eq 3
+          test "$(psql -X -v ON_ERROR_STOP=1 -Atc \
+            "SELECT try_reserve_llm_standby_request('daily_report', 0);")" = f
+          test "$(psql -X -v ON_ERROR_STOP=1 -Atc \
+            "SELECT try_reserve_llm_standby_request('daily_report', 1);")" = t
+          test "$(psql -X -v ON_ERROR_STOP=1 -Atc \
+            "SELECT try_reserve_llm_standby_request('daily_report', 1);")" = f
+
   web:
     name: Web
     runs-on: ubuntu-latest

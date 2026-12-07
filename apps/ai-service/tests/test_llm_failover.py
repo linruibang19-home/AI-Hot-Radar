@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -12,11 +14,13 @@ from ahr.processing.llm import (
     LlmClient,
     LlmConfig,
     LlmUnavailableError,
+    StandbyDeferredError,
     TokenUsage,
     build_client_from_env,
 )
 from ahr.processing.llm_protocol import GenerationProtocol
 from ahr.processing.llm_routing import GenerationCooldown
+from ahr.processing.llm_standby import StandbyBudget, StandbyPurpose, standby_for
 
 
 def message() -> httpx.Response:
@@ -41,7 +45,10 @@ def chat() -> httpx.Response:
 
 
 @asynccontextmanager
-async def routed(primary_handler, standby_handler):
+async def routed(primary_handler, standby_handler, *, budget=None):
+    if budget is None:
+        budget = AsyncMock(spec=StandbyBudget)
+        budget.reserve.return_value = True
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(primary_handler)) as p,
         httpx.AsyncClient(transport=httpx.MockTransport(standby_handler)) as s,
@@ -70,8 +77,9 @@ async def routed(primary_handler, standby_handler):
             client=s,
         )
         cooldown = GenerationCooldown(None, namespace=uuid4().hex)
-        async with FailoverLlmClient(primary, standby, cooldown) as client:
-            yield client
+        async with FailoverLlmClient(primary, standby, cooldown, budget) as client:
+            with standby_for(StandbyPurpose.ANSWER):
+                yield client
 
 
 @pytest.mark.asyncio
@@ -228,3 +236,63 @@ def test_fallback_requires_an_explicit_key_and_official_primary(monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("LLM_API_PROTOCOL", "chat_completions")
     assert type(build_client_from_env()) is LlmClient
+
+
+@pytest.mark.asyncio
+async def test_background_does_not_reserve_or_contact_paid_standby():
+    budget = AsyncMock(spec=StandbyBudget)
+
+    def deny_request(_request):
+        pytest.fail("unexpected standby request")
+
+    async with routed(lambda _: httpx.Response(429), deny_request, budget=budget) as client:
+        with standby_for(None), pytest.raises(StandbyDeferredError, match="standby_deferred"):
+            await client.summarize(system_prompt="s", user_prompt="u")
+
+    budget.reserve.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_standby_uses_the_due_report_allocation_before_sending():
+    budget = AsyncMock(spec=StandbyBudget)
+    budget.reserve.return_value = True
+
+    def standby(_request):
+        budget.reserve.assert_awaited_once_with(StandbyPurpose.DAILY_REPORT)
+        return chat()
+
+    async with routed(lambda _: httpx.Response(429), standby, budget=budget) as client:
+        with standby_for(StandbyPurpose.DAILY_REPORT):
+            text, _ = await client.summarize(system_prompt="s", user_prompt="u")
+    assert text == "standby answer"
+
+
+@pytest.mark.asyncio
+async def test_exhausted_budget_denies_stream_but_allows_primary_recovery(monkeypatch):
+    import ahr.processing.llm_routing as routing
+
+    now = [1000.0]
+    monkeypatch.setattr(routing, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    budget = AsyncMock(spec=StandbyBudget)
+    budget.reserve.return_value = False
+
+    def primary(_request):
+        if now[0] == 1000:
+            return sse({"type": "error", "error": {"code": 2067}})
+        return message()
+
+    def deny_request(_request):
+        pytest.fail("unexpected standby request")
+
+    async with routed(primary, deny_request, budget=budget) as client:
+        with pytest.raises(StandbyDeferredError, match="standby_daily_budget_unavailable"):
+            async for _ in client.stream_summarize(
+                system_prompt="s", user_prompt="u", usage=TokenUsage()
+            ):
+                pytest.fail("unexpected stream fragment")
+
+        now[0] += 301
+        with standby_for(None):
+            text, _ = await client.summarize(system_prompt="s", user_prompt="u")
+            assert text == "mini answer"
+        budget.reserve.assert_awaited_once_with(StandbyPurpose.ANSWER)
