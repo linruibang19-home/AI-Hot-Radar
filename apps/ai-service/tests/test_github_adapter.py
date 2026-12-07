@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -111,6 +112,27 @@ async def test_domestic_official_release_fixtures_are_replayable(
     assert expected_tag in batch.items[0].title_hint
     assert batch.items[0].requires_fetch is False
     assert batch.items[0].body_markdown
+
+
+@pytest.mark.parametrize("prerelease", [False, True])
+async def test_github_latest_release_endpoint_replays_without_duplicates(
+    make_fetcher, prerelease: bool
+) -> None:
+    endpoint = "https://api.github.com/repos/octo/repo/releases/latest"
+    configured = replace(source(), discovery_url=endpoint)
+    payload = {**release(42, published="2026-12-04T02:05:06Z"), "prerelease": prerelease}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == endpoint
+        return httpx.Response(200, json=payload)
+
+    async with make_fetcher(handler) as fetcher:
+        adapter = GitHubReleasesAdapter(fetcher)
+        first = await adapter.discover(configured)
+        second = await adapter.discover(configured, first.next_cursor)
+
+    assert [item.external_id for item in first.items] == ([] if prerelease else ["42"])
+    assert second.items == []
 
 
 async def test_draft_releases_are_skipped(make_fetcher) -> None:

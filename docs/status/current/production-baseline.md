@@ -12,7 +12,7 @@
 | GitHub `main` | 核验时为 `4bd29a2608e2cd8ba2615144abc49bf03d6cc2c4`，PR #82 仍为草稿 |
 | 运行进程 | Compose 共 10 个容器。Web、Core API、AI Service、Pipeline、Scheduler、Monitor 使用该 SHA 对应的三张镜像 |
 | 数据库 | PostgreSQL 16 + pgvector，已应用至 Flyway V027 |
-| 登记信源 / 允许调度 / 运行态 ACTIVE | 151 / 141 / 133 |
+| 登记信源 / 允许调度 / 运行态 ACTIVE | 152 / 141 / 133（首项为当前注册表；后两项是本快照实测，当时生产登记 151 条） |
 | 流量入口 | Caddy 处理 HTTPS。Core API、AI Service、PostgreSQL、Redis 走内部网络 |
 
 生产发布以 checkout 和实际容器镜像的 SHA 为准。发布证据见

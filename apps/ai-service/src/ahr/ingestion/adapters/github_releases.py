@@ -82,7 +82,10 @@ class GitHubReleasesAdapter:
             raise ParseFailedError(f"source {source.id} has no repository")
 
         cursor = cursor or SourceCursor()
-        url: str | None = f"{API_ROOT}/repos/{source.repository}/releases?per_page=100"
+        releases_url = f"{API_ROOT}/repos/{source.repository}/releases"
+        latest_url = f"{releases_url}/latest"
+        latest_only = source.discovery_url == latest_url
+        url: str | None = latest_url if latest_only else f"{releases_url}?per_page=100"
 
         items: list[DiscoveredDocument] = []
         newest_seen = cursor.newest_entry_time
@@ -110,11 +113,15 @@ class GitHubReleasesAdapter:
             except json.JSONDecodeError as exc:
                 raise ParseFailedError(f"invalid JSON from {url}: {exc}") from exc
 
-            if not isinstance(payload, list):
+            if latest_only:
+                if not isinstance(payload, dict):
+                    raise ParseFailedError(f"expected a GitHub Release object from {url}")
+                payload = [payload]
+            elif not isinstance(payload, list):
                 raise ParseFailedError(f"expected a JSON array from {url}")
 
             for release in payload:
-                if release.get("draft"):
+                if release.get("draft") or (latest_only and release.get("prerelease")):
                     continue
 
                 published_at = _parse_iso8601(release.get("published_at"))
@@ -152,7 +159,7 @@ class GitHubReleasesAdapter:
                     )
                 )
 
-            url = next_page_url(response.headers.get("link"))
+            url = None if latest_only else next_page_url(response.headers.get("link"))
 
         assert first_response is not None
         return DiscoveryBatch(
