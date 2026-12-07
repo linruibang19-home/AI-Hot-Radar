@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
 import { formatDate } from "@/lib/datetime";
+import { queryTypeLabel } from "@/lib/query-type-label";
 
 /**
  * The conversation, as one box you keep talking to.
@@ -159,16 +160,6 @@ export interface TraceRow {
   outcome: string;
   excerpt: string;
 }
-
-/** What the planner decided, in words a reader can check. */
-const QUERY_TYPES: Record<string, string> = {
-  recent_updates: "最新动态",
-  timeline: "时间线",
-  comparison: "对比",
-  fact_check: "事实核查",
-  explainer: "原理解释",
-  abstention: "开放提问",
-};
 
 /**
  * Groundedness, shown per citation.
@@ -511,7 +502,7 @@ function ChatTurn({
             <div className="ask-plan">
               {turn.plan.query_type && (
                 <span className="ask-plan-chip">
-                  {QUERY_TYPES[turn.plan.query_type] ?? turn.plan.query_type}
+                  {queryTypeLabel(turn.plan.query_type)}
                 </span>
               )}
               {turn.plan.time_range?.from && turn.plan.time_range?.to ? (
