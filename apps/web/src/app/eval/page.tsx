@@ -1,5 +1,6 @@
 import summary from "@/data/eval-summary.json";
 import gate from "@/data/release-gate.json";
+import { fetchRagStats } from "@/lib/rag-stats";
 
 import type { Metadata } from "next";
 
@@ -33,8 +34,6 @@ import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL ?? "http://ai-service:8000";
-
 /** The gate's two metrics, recomputed over real traffic. See `ops.py`. */
 interface LiveQuality {
   days: number;
@@ -62,9 +61,7 @@ async function loadLive(): Promise<LiveState | null> {
   // The rounds render without it. A stats outage must not take down the record
   // of how retrieval got here.
   try {
-    const response = await fetch(`${AI_SERVICE_URL}/rag/stats?days=30`, {
-      cache: "no-store",
-    });
+    const response = await fetchRagStats();
     if (!response.ok) return null;
     const body = await response.json();
     const quality = body.quality as LiveQuality | undefined;
