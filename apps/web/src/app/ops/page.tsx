@@ -1,3 +1,5 @@
+import { fetchRagStats } from "@/lib/rag-stats";
+
 import type { Metadata } from "next";
 
 /**
@@ -19,8 +21,6 @@ export const metadata: Metadata = {
 };
 
 export const dynamic = "force-dynamic";
-
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL ?? "http://ai-service:8000";
 
 interface Stats {
   cost: {
@@ -157,9 +157,7 @@ const SLO_LABELS = {
 
 async function load(): Promise<Stats | null> {
   try {
-    const response = await fetch(`${AI_SERVICE_URL}/rag/stats?days=30`, {
-      cache: "no-store",
-    });
+    const response = await fetchRagStats();
     if (!response.ok) return null;
     return (await response.json()) as Stats;
   } catch {
