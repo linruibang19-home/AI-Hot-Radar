@@ -26,6 +26,7 @@ from ahr.ingestion.errors import (
     TransientError,
 )
 from ahr.ingestion.ssrf import resolve_and_validate
+from ahr.ingestion.timing import crawl_stage
 
 RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
@@ -154,6 +155,12 @@ class HttpFetcher:
         Raises the ingestion error matching the final failure; callers map that
         to a source state rather than inspecting status codes themselves.
         """
+        with crawl_stage("download"):
+            return await self._fetch_with_retries(url, headers, etag, last_modified)
+
+    async def _fetch_with_retries(
+        self, url: str, headers: dict[str, str] | None, etag: str | None, last_modified: str | None
+    ) -> FetchResult:
         if self._client is None:
             raise RuntimeError("HttpFetcher must be used as an async context manager")
 
