@@ -346,7 +346,9 @@ a {
   position: relative;
   padding: 8px 14px 11px;
   font-size: var(--fs-md);
-  color: var(--muted);
+  font-weight: 600;
+  color: var(--text-soft);
+  white-space: nowrap;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
@@ -357,18 +359,13 @@ a {
 
 .tab-active {
   color: var(--accent-ink);
-  font-weight: 600;
+  font-weight: 700;
   border-bottom-color: var(--accent);
 }
 
 .tab-count {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   margin-left: 5px;
-  color: var(--muted-2);
-}
-
-.tab-active .tab-count {
-  color: var(--accent);
 }
 
 .searchbox {
