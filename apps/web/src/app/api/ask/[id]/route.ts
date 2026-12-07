@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { fetchSavedAnswer } from "@/lib/saved-answer";
+
 /**
  * One stored conversation, by id.
  *
@@ -13,15 +15,11 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL ?? "http://ai-service:8000";
-
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
 
   try {
-    const response = await fetch(`${AI_SERVICE_URL}/rag/query/${encodeURIComponent(id)}`, {
-      cache: "no-store",
-    });
+    const response = await fetchSavedAnswer(id);
     if (response.status === 404) {
       return NextResponse.json({ error: "not found" }, { status: 404 });
     }
