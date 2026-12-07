@@ -38,6 +38,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | RAG 发布门禁由 CI 执行，页面与 CI 共用一份门槛 | [0038](0038-release-gate-is-enforced-in-ci.md) |
 | MiniMax 官方生成端点与可选协议 | [0039](0039-opt-in-minimax-generation-protocols.md) |
 | MiniMax 生成主备切换 | [0040](0040-generation-failover-to-deepseek.md) |
+| DeepSeek 备用生成日额度与任务优先级 | [0041](0041-deepseek-standby-budget.md) |
 
 ## 维护规则
 
