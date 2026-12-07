@@ -33,6 +33,8 @@ from typing import Any
 import psycopg
 
 from ahr.config import get_settings
+from ahr.processing.llm import StandbyDeferredError
+from ahr.processing.llm_standby import StandbyPurpose, standby_for
 from ahr.rag.planner import DISPLAY_TIMEZONE
 
 logger = logging.getLogger(__name__)
@@ -271,6 +273,16 @@ async def run_once(
     return result
 
 
+def _has_settled_daily(connection: Any, key: str) -> bool:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT EXISTS (SELECT 1 FROM report"
+            " WHERE period_type = 'daily' AND period_key = %s AND status IN ('PUBLISHED', 'WITHDRAWN'))",
+            (key,),
+        )
+        return bool(cursor.fetchone()[0])
+
+
 async def _refresh_reports(
     client: Any,
     build_report: Any,
@@ -294,7 +306,19 @@ async def _refresh_reports(
                 written[label] = "unchanged"
                 continue
 
-            report = await build_report(connection, period, key, client=client)
+            initial_daily = period == "daily" and not _has_settled_daily(connection, key)
+            purpose = StandbyPurpose.DAILY_REPORT if initial_daily else None
+            try:
+                with standby_for(purpose):
+                    report = await build_report(
+                        connection, period, key, client=client, defer_on_standby=True
+                    )
+            except StandbyDeferredError:
+                if not initial_daily:
+                    written[label] = "standby_deferred"
+                    continue
+                # Due editions keep the existing deterministic publication path.
+                report = await build_report(connection, period, key)
             if report is None:
                 written[label] = "no_selected_items"
                 continue

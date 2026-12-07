@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ahr.processing.llm import LlmClient, LlmUnavailableError, TokenUsage
+from ahr.processing.llm import LlmClient, LlmUnavailableError, StandbyDeferredError, TokenUsage
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +284,12 @@ def render_markdown(title: str, summary: str, sections: list[tuple[str, list[Rep
 
 
 async def build_report(
-    connection: Any, period: str, key: str, *, client: LlmClient | None = None
+    connection: Any,
+    period: str,
+    key: str,
+    *,
+    client: LlmClient | None = None,
+    defer_on_standby: bool = False,
 ) -> DailyReport | None:
     """Build a daily, weekly or monthly report, or None when nothing was selected."""
     start, end, label = _period_range(period, key)
@@ -326,6 +331,8 @@ async def build_report(
             )
             succeeded = True
         except (LlmUnavailableError, ValidationError, ValueError) as exc:
+            if defer_on_standby and isinstance(exc, StandbyDeferredError):
+                raise
             # Invalid model output is untrusted. A deterministic digest is still
             # useful; a missing report or unvalidated narrative is not. It must
             # not be quiet, though: from 2026-09-10 a quarter of digests landed

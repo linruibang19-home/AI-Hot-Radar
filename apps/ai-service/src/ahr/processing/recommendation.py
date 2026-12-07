@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from ahr.processing.llm import LlmClient, LlmUnavailableError, TokenUsage
+from ahr.processing.llm import LlmClient, LlmUnavailableError, StandbyDeferredError, TokenUsage
 
 # v2 changed what the model is shown, not what it is asked: v1 passed only the
 # first 4000 characters, which truncated 72% of selected items and cut exactly
@@ -159,6 +159,8 @@ async def backfill_reasons(
                 source_name=source_name,
                 content_type=content_type,
             )
+        except StandbyDeferredError:
+            break
         except LlmUnavailableError:
             # Stop rather than burn through the batch against a down provider;
             # the existing reason stays visible in the meantime.

@@ -408,6 +408,7 @@ async def _answer(
                     bypass_cache=bypass_cache,
                     window_override=window_override,
                     conversation_id=conversation_id,
+                    allow_paid_standby=True,
                 )
         return await answer_question(
             question,
@@ -420,6 +421,7 @@ async def _answer(
             bypass_cache=bypass_cache,
             window_override=window_override,
             conversation_id=conversation_id,
+            allow_paid_standby=True,
         )
 
 

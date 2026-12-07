@@ -27,6 +27,7 @@ from psycopg.types.json import Json
 from ahr import tracing
 from ahr.config import get_settings
 from ahr.processing.llm import LlmClient, LlmUnavailableError, TokenUsage
+from ahr.processing.llm_standby import StandbyPurpose, standby_for
 from ahr.rag.anchor import Siblings, choose_anchors, sentences_by_citation, visible_siblings
 from ahr.rag.answer import (
     ANSWER_PROMPT_VERSION,
@@ -892,6 +893,7 @@ async def answer_question(
     window_override: tuple[date, date] | None = None,
     conversation_id: str | None = None,
     corpus_cutoff: datetime | None = None,
+    allow_paid_standby: bool = False,
 ) -> Answer:
     """Answer one question, or refuse, and record what was cited.
 
@@ -905,6 +907,7 @@ async def answer_question(
     started = time.monotonic()
     report = on_stage or _noop_stage
     trace = RetrievalTrace()
+    standby = StandbyPurpose.ANSWER if allow_paid_standby else None
 
     with (
         tracing.span("rag.answer", question_chars=len(question)),
@@ -1084,13 +1087,14 @@ async def answer_question(
         step = time.monotonic()
         await report("generate", {"ms": 0, "started": True})
         try:
-            raw, usage = await _generate(
-                llm,
-                system_prompt=SYSTEM_PROMPT,
-                user_prompt=build_user_prompt(question, evidence, retrieval_plan),
-                evidence=evidence,
-                on_delta=on_delta,
-            )
+            with standby_for(standby):
+                raw, usage = await _generate(
+                    llm,
+                    system_prompt=SYSTEM_PROMPT,
+                    user_prompt=build_user_prompt(question, evidence, retrieval_plan),
+                    evidence=evidence,
+                    on_delta=on_delta,
+                )
         except LlmUnavailableError as exc:
             logger.warning("generation failed: %s", exc)
             # Labelled, like every other refusal. Without this the evaluation
@@ -1121,12 +1125,13 @@ async def answer_question(
             audit_started = time.monotonic()
             try:
                 audit_prompt = build_numeric_audit_prompt(question, parsed, evidence)
-                audited_raw, audited_usage = await llm.summarize(
-                    system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
-                    user_prompt=audit_prompt,
-                    json_mode=True,
-                    temperature=0.0,
-                )
+                with standby_for(standby):
+                    audited_raw, audited_usage = await llm.summarize(
+                        system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
+                        user_prompt=audit_prompt,
+                        json_mode=True,
+                        temperature=0.0,
+                    )
                 numeric_audit["attempts"] = 1
                 usage.merge(audited_usage)
 
@@ -1143,16 +1148,17 @@ async def answer_question(
                     # which is how 2026-09-23 refused a correct price answer).
                     failures = [first_failure or "unparseable"]
                     numeric_audit["failures"] = failures
-                    repair_raw, repair_usage = await llm.summarize(
-                        system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
-                        user_prompt=(
-                            f"{audit_prompt}\n\n上次审计输出未通过安全结构校验：\n"
-                            f"{audited_raw[:4000]}\n\n请只修复一次：百分比陈述与两组货币值"
-                            "必须分句，且输出完整严格 JSON。"
-                        ),
-                        json_mode=True,
-                        temperature=0.0,
-                    )
+                    with standby_for(standby):
+                        repair_raw, repair_usage = await llm.summarize(
+                            system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
+                            user_prompt=(
+                                f"{audit_prompt}\n\n上次审计输出未通过安全结构校验：\n"
+                                f"{audited_raw[:4000]}\n\n请只修复一次：百分比陈述与两组货币值"
+                                "必须分句，且输出完整严格 JSON。"
+                            ),
+                            json_mode=True,
+                            temperature=0.0,
+                        )
                     numeric_audit["attempts"] = 2
                     usage.merge(repair_usage)
 

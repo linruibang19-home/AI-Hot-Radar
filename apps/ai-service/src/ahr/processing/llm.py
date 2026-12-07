@@ -31,6 +31,7 @@ from ahr.processing.llm_protocol import (
     provider_error_code,
 )
 from ahr.processing.llm_routing import GenerationCooldown
+from ahr.processing.llm_standby import StandbyBudget, standby_purpose
 from ahr.processing.schemas import (
     PROMPT_VERSION,
     REPAIR_PROMPT,
@@ -155,6 +156,10 @@ class LlmUnavailableError(RuntimeError):
     Distinct from a schema failure: the site must keep serving existing content
     when the model is down (AHR-ROADMAP-800 M2 acceptance).
     """
+
+
+class StandbyDeferredError(LlmUnavailableError):
+    """The generation may retry later without spending paid standby capacity."""
 
 
 class _ProviderFailure(LlmUnavailableError):
@@ -650,12 +655,17 @@ class FailoverLlmClient(LlmClient):
     """Keep caller contracts while routing an unpublished generation once if needed."""
 
     def __init__(
-        self, primary: LlmClient, standby: LlmClient, cooldown: GenerationCooldown
+        self,
+        primary: LlmClient,
+        standby: LlmClient,
+        cooldown: GenerationCooldown,
+        budget: StandbyBudget,
     ) -> None:
         super().__init__(primary._config)
         self._primary = primary
         self._standby = standby
         self._cooldown = cooldown
+        self._budget = budget
         self._stack = AsyncExitStack()
 
     async def __aenter__(self) -> LlmClient:
@@ -668,6 +678,13 @@ class FailoverLlmClient(LlmClient):
 
     async def __aexit__(self, *exc: object) -> None:
         await self._stack.aclose()
+
+    async def _reserve_standby(self) -> None:
+        purpose = standby_purpose()
+        if purpose is None:
+            raise StandbyDeferredError("standby_deferred")
+        if not await self._budget.reserve(purpose):
+            raise StandbyDeferredError("standby_daily_budget_unavailable")
 
     async def _complete(
         self,
@@ -692,11 +709,12 @@ class FailoverLlmClient(LlmClient):
                 delay = exc.cooldown
                 if not delay:
                     raise
-                logger.warning("primary generation paused; trying standby: %s", exc)
+                logger.warning("primary generation paused: %s", exc)
             finally:
                 usage.account(_snapshot(self._primary), attempt, completed=completed)
                 await self._cooldown.finish(choice, delay=delay, recovered=completed)
 
+        await self._reserve_standby()
         attempt = TokenUsage()
         completed = False
         try:
@@ -739,11 +757,12 @@ class FailoverLlmClient(LlmClient):
                 delay = exc.cooldown
                 if emitted or not delay:
                     raise
-                logger.warning("primary generation stream paused; trying standby: %s", exc)
+                logger.warning("primary generation stream paused: %s", exc)
             finally:
                 usage.account(_snapshot(self._primary), attempt, completed=completed)
                 await self._cooldown.finish(choice, delay=delay, recovered=completed)
 
+        await self._reserve_standby()
         attempt = TokenUsage()
         completed = False
         try:
@@ -897,11 +916,17 @@ def build_client_from_env() -> LlmClient:
             output_cny_per_million=float(rates[2]) if rates else None,
         )
         namespace = str(primary.model_config_version or 0)
-        cooldown = GenerationCooldown(get_settings().redis_url, namespace=namespace)
+        settings = get_settings()
+        cooldown = GenerationCooldown(settings.redis_url, namespace=namespace)
         return FailoverLlmClient(
             LlmClient(replace(primary, max_attempts=1, total_timeout=70.0)),
             LlmClient(fallback),
             cooldown,
+            StandbyBudget(
+                database_url,
+                answer_limit=settings.llm_deepseek_fallback_answer_daily_requests,
+                report_limit=settings.llm_deepseek_fallback_report_daily_requests,
+            ),
         )
 
     if database_url:

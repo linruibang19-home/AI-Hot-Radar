@@ -9,9 +9,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
+from ahr.processing import worker
+from ahr.processing.llm import StandbyDeferredError
+from ahr.processing.llm_standby import StandbyPurpose, standby_purpose
 from ahr.processing.worker import (
     ADVISORY_LOCK_KEY,
     DAILY_CUTOFF_HOUR,
@@ -277,3 +281,48 @@ def test_a_model_written_digest_is_not_retried() -> None:
         [(datetime(2026, 9, 21, 12, 0), False), (datetime(2026, 9, 20, 18, 0),)]
     )
     assert _report_is_stale(connection, "daily", "2026-09-20", retry_fallback=True) is False
+
+
+@pytest.mark.asyncio
+async def test_only_unpublished_due_daily_can_spend_standby(monkeypatch):
+    periods = [
+        ("daily", "2026-12-07"),
+        ("daily", "2026-12-06"),
+        ("weekly", "2026-W50"),
+        ("monthly", "2026-12"),
+    ]
+    monkeypatch.setattr(worker, "_period_keys", lambda _now: periods)
+    monkeypatch.setattr(worker, "_report_is_stale", lambda *args, **kwargs: True)
+    monkeypatch.setattr(worker, "_has_settled_daily", lambda _conn, key: key == "2026-12-06")
+    connection = MagicMock()
+    monkeypatch.setattr(worker.psycopg, "connect", lambda _dsn: connection)
+    client = object()
+    calls = []
+    saved = []
+
+    async def build(_connection, period, key, *, client=None, defer_on_standby=False):
+        calls.append((period, key, standby_purpose()))
+        if client is not None:
+            assert defer_on_standby
+            raise StandbyDeferredError("test budget exhausted")
+        return (period, key)
+
+    result = await worker._refresh_reports(
+        client,
+        build,
+        lambda _connection, report: saved.append(report),
+        lambda _connection: {"published": 0, "review_required": 0},
+    )
+    assert calls == [
+        ("daily", "2026-12-07", StandbyPurpose.DAILY_REPORT),
+        ("daily", "2026-12-07", None),
+        ("daily", "2026-12-06", None),
+        ("weekly", "2026-W50", None),
+        ("monthly", "2026-12", None),
+    ]
+    assert saved == [("daily", "2026-12-07")]
+    assert result["daily:2026-12-07"] == "written"
+    assert all(
+        result[key] == "standby_deferred"
+        for key in ("daily:2026-12-06", "weekly:2026-W50", "monthly:2026-12")
+    )
