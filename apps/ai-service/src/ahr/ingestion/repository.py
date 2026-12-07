@@ -114,9 +114,25 @@ def start_crawl_run(connection: Any, source_id: str, *, trigger: str = "manual")
             INSERT INTO crawl_run (id, source_id, trigger_type, status, trace_id, started_at)
             VALUES (%s, %s, %s, 'RUNNING', %s, now())
             """,
-            (run_id, source_id, trigger, uuid.uuid4().hex[:32]),
+            (run_id, source_id, trigger, run_id.hex),
         )
     return run_id
+
+
+def abort_crawl_run(
+    connection: Any, run_id: uuid.UUID, *, error_code: str, error_detail: str
+) -> bool:
+    """Close a killed worker's run without overwriting a racing committed result."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE crawl_run
+               SET status = 'FAILED', error_code = %s, error_detail = %s, finished_at = now()
+             WHERE id = %s AND status = 'RUNNING'
+            """,
+            (error_code, error_detail, run_id),
+        )
+        return int(cursor.rowcount) == 1
 
 
 def finish_crawl_run(

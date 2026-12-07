@@ -60,6 +60,18 @@ Cursor 只能在 batch 持久化成功后推进。反过来会产生“游标已
 - 记录 trace id、状态码、耗时和重试次数；
 - 一个源失败不拖垮全局。
 
+定时 scheduler 对每个信源（发现、回源、解析、写库和更新游标）设 **120 秒总时限**，
+不同于单个 HTTP 请求的连接/读取超时。scheduler 串行复用一个采集子进程；超时会终止并回收
+该进程，用 `SOURCE_TIMEOUT` 关闭未完成的 `crawl_run`，沿用信源健康与退避规则，
+随后继续同批的下一个源。已经提交的文档保留，未提交的事务回滚；如果游标没提交，下次按原
+游标幂等重试。这个总时限只适用于定时 scheduler（包括 `schedule --once`），不改变手工 ingest。
+
+排查时按 `source_crawl`、`source_id` 和 `trace_id` 定位日志：
+`total_ms` 为整次采集时间，`download_ms` 包含 HTTP 等待、退避和 arXiv 限速等待，
+`parse_ms` 包含发现响应解析（扣除其中的 HTTP 耗时）及 HTML/PDF 正文抽取。
+未归到这两类的时间（如进程准备、写库）只计入总时间。超时也记录已消耗时间和 `last_stage`；
+子进程异常退出记为 `SOURCE_WORKER_EXIT`，不直接据此降级信源。日志不含 URL、正文或凭据。
+
 ## 6. Source Health 状态
 
 | 状态 | 含义 | 是否进入常规采集 |

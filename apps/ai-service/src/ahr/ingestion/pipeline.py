@@ -13,6 +13,7 @@ import asyncio
 import json
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
@@ -45,6 +46,7 @@ from ahr.ingestion.repository import (
     start_crawl_run,
     update_source_state,
 )
+from ahr.ingestion.timing import crawl_stage
 
 # How many documents to pull per source per run. Keeps a first sweep bounded
 # while still satisfying the "latest 3" activation gate many times over.
@@ -102,12 +104,13 @@ async def _acquire_fulltext(
         return acquired.response, acquired.extraction, acquired.requested_url
 
     response = await fetcher.fetch(item.candidate_url)
-    extraction = extract_article(
-        response,
-        source_id=source.id,
-        title_hint=item.title_hint,
-        published_hint=item.published_at_hint,
-    )
+    with crawl_stage("parse"):
+        extraction = extract_article(
+            response,
+            source_id=source.id,
+            title_hint=item.title_hint,
+            published_hint=item.published_at_hint,
+        )
     return response, extraction, item.candidate_url
 
 
@@ -189,21 +192,36 @@ async def ingest_source(
     *,
     token: str | None = None,
     max_documents: int = DEFAULT_MAX_DOCUMENTS,
+    run_id: UUID | None = None,
 ) -> SourceResult:
     result = SourceResult(source_id=source.id, profile=source.profile, state="PROBING")
 
     adapter = build_adapter(source, fetcher, token, max_documents=max_documents)
     if adapter is None:
         result.state = "UNSUPPORTED_PROFILE"
+        if run_id is not None:
+            result.error_code = result.state
+            finish_crawl_run(
+                connection,
+                run_id,
+                status="FAILED",
+                stats=PersistStats(),
+                discovered=0,
+                error_code=result.error_code,
+            )
+            connection.commit()
         return result
 
     cursor_state = load_cursor(connection, source.id)
-    run_id = start_crawl_run(connection, source.id)
-    connection.commit()
+    if run_id is None:
+        run_id = start_crawl_run(connection, source.id)
+        connection.commit()
 
     stats = PersistStats()
     try:
-        batch = await adapter.discover(source, cursor_state)
+        # The nested HTTP spans are charged to download, not to discovery parsing.
+        with crawl_stage("parse"):
+            batch = await adapter.discover(source, cursor_state)
     except IngestionError as exc:
         result.error_code = exc.code
         result.errors.append(str(exc)[:160])

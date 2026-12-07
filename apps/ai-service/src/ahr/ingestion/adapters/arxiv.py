@@ -26,6 +26,7 @@ from ahr.ingestion.errors import NotFoundError, ParseFailedError
 from ahr.ingestion.fulltext_gate import Decision, ExtractedDocument, evaluate
 from ahr.ingestion.http import FetchResult
 from ahr.ingestion.models import DiscoveredDocument, DiscoveryBatch, SourceConfig, SourceCursor
+from ahr.ingestion.timing import crawl_stage
 
 RSS_ROOT = "https://rss.arxiv.org/rss"
 ABS_ROOT = "https://arxiv.org/abs"
@@ -98,7 +99,8 @@ class ArxivPaperAdapter:
         if self._last_request_at is not None and self._rate_limit_seconds:
             remaining = self._rate_limit_seconds - (time.monotonic() - self._last_request_at)
             if remaining > 0:
-                await asyncio.sleep(remaining)
+                with crawl_stage("download"):
+                    await asyncio.sleep(remaining)
         response = cast(
             "FetchResult",
             await self._fetcher.fetch(url, headers=headers, etag=etag, last_modified=last_modified),
@@ -207,12 +209,13 @@ class ArxivPaperAdapter:
         html_url = str(item.attributes.get("html_url") or f"{HTML_ROOT}/{arxiv_id}")
         try:
             html_response = await self._fetch(html_url, headers={"Accept": "text/html"})
-            html = extract_article(
-                html_response,
-                source_id=source_id,
-                title_hint=item.title_hint,
-                published_hint=item.published_at_hint,
-            )
+            with crawl_stage("parse"):
+                html = extract_article(
+                    html_response,
+                    source_id=source_id,
+                    title_hint=item.title_hint,
+                    published_hint=item.published_at_hint,
+                )
             html_document = replace(
                 html.document,
                 canonical_url=item.candidate_url,
@@ -232,13 +235,14 @@ class ArxivPaperAdapter:
 
         pdf_url = str(item.attributes.get("pdf_url") or f"{PDF_ROOT}/{arxiv_id}")
         pdf_response = await self._fetch(pdf_url, headers={"Accept": "application/pdf"})
-        extraction = _extract_pdf(
-            pdf_response,
-            source_id=source_id,
-            canonical_url=item.candidate_url,
-            title=item.title_hint,
-            published_at=item.published_at_hint,
-        )
+        with crawl_stage("parse"):
+            extraction = _extract_pdf(
+                pdf_response,
+                source_id=source_id,
+                canonical_url=item.candidate_url,
+                title=item.title_hint,
+                published_at=item.published_at_hint,
+            )
         return PaperAcquisition(pdf_response, extraction, pdf_url)
 
 
