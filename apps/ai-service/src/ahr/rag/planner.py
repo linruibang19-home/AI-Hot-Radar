@@ -350,7 +350,8 @@ def plan(
     *,
     asked_at: datetime | None = None,
     window_override: tuple[date, date] | None = None,
-    inherited_window: tuple[date, date] | None = None,
+    inherited_window: TimeRange | None = None,
+    time_question: str | None = None,
 ) -> RetrievalPlan:
     """Freeze a plan for this question.
 
@@ -371,17 +372,21 @@ def plan(
     under a conversation that had announced 08-22 至 08-29. The reader was
     shown one range and given results from another.
 
-    It ranks below both an explicit range in the follow-up itself and the
-    reader's override, and it is not promoted to a hard filter: the
-    conversation established what the reader is *looking at*, which is weaker
-    evidence than a range they typed.
+    The reader's dates and original wording take priority over the inherited
+    range. That inherited range keeps its exact boundaries and the query type
+    still decides whether to apply it as a hard filter.
     """
     moment = asked_at or datetime.now(UTC)
     if moment.tzinfo is None:
         raise ValueError("asked_at must be timezone-aware")
 
     query_type = classify(question)
-    time_range = resolve_time_range(question, moment)
+    time_range = resolve_time_range(
+        time_question if time_question is not None else question, moment
+    )
+    freshness_required = query_type in {"recent_updates", "timeline"} or bool(
+        time_range and time_range.explicit
+    )
 
     notes: list[str] = []
     if window_override is not None:
@@ -403,11 +408,10 @@ def plan(
     # a conversation that has already settled on a week should not have its
     # third turn silently widened to thirty days.
     if time_range is None and inherited_window is not None:
-        inherited = range_from_dates(*inherited_window)
-        time_range = replace(inherited, label=f"沿用对话 · {inherited.label}")
+        time_range = replace(inherited_window, label=f"沿用对话 · {inherited_window.label}")
         notes.append("问题未含时间词，沿用本次对话已确定的时间范围")
 
-    if time_range and not time_range.explicit:
+    elif time_range and not time_range.explicit:
         notes.append(f"未给出时间跨度，按默认 {RECENT_DAYS} 天检索")
     if query_type == "recent_updates" and time_range is None:
         # "发生了什么" with no time word at all: §3 says 30 days.
@@ -424,6 +428,6 @@ def plan(
         query_type=query_type,
         time_range=time_range,
         asked_at=moment,
-        freshness_required=query_type in {"recent_updates", "timeline"},
+        freshness_required=freshness_required,
         notes=tuple(notes),
     )

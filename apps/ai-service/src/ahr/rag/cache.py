@@ -309,7 +309,7 @@ async def put_answer(client: redis.Redis, key: str, payload: dict[str, Any]) -> 
 # forgotten what it said.
 TRANSCRIPT_TTL = 2 * 3_600
 
-_TRANSCRIPT_PREFIX = f"ahr:rag:{CACHE_VERSION}:thread"
+_TRANSCRIPT_PREFIX = f"ahr:rag:{CACHE_VERSION}:thread-window-v2"
 
 
 def transcript_key(conversation_id: str) -> str:

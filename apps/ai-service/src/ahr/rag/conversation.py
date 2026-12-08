@@ -68,7 +68,7 @@ class Turn:
 
     question: str
     cited_titles: tuple[str, ...]
-    # The range this turn resolved, as local ISO dates. Carried so a follow-up
+    # The range this turn resolved, as ISO timestamps. Carried so a follow-up
     # that names no time can stay inside the window the conversation already
     # announced, instead of silently widening to the whole corpus under a
     # heading that still says 08-22 至 08-29.
@@ -92,8 +92,8 @@ def load_turns(connection: Any, conversation_id: str, *, limit: int = MAX_TURNS)
         cursor.execute(
             """
             SELECT COALESCE(q.retrieval_plan->>'question', q.question),
-                   left(q.retrieval_plan->'time_range'->>'from', 10),
-                   left(q.retrieval_plan->'time_range'->>'to', 10),
+                   q.retrieval_plan->'time_range'->>'from',
+                   q.retrieval_plan->'time_range'->>'to',
                    COALESCE(
                        array_agg(DISTINCT COALESCE(ci.zh_title, ci.title))
                            FILTER (WHERE ci.id IS NOT NULL),

@@ -18,7 +18,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -71,8 +71,8 @@ from ahr.rag.fusion import apply_boosts, reciprocal_rank_fusion
 from ahr.rag.incremental import AnswerStream, JsonStringExtractor
 from ahr.rag.meta import answer_meta, looks_like_meta
 from ahr.rag.parent import expand as expand_parent
+from ahr.rag.planner import DISPLAY_TIMEZONE, TimeRange, plan_from_dict, range_from_dates
 from ahr.rag.planner import plan as build_plan
-from ahr.rag.planner import plan_from_dict
 from ahr.rag.release_evidence import release_candidates, requested_release_version
 from ahr.rag.rerank import DEFAULT_TOP_N, RerankClient, RerankUnavailableError
 from ahr.rag.retrieval import (
@@ -153,7 +153,7 @@ async def _noop_stage(name: str, detail: dict[str, Any]) -> None:
     return None
 
 
-def _latest_window(turns: list[Turn]) -> tuple[date, date] | None:
+def _latest_window(turns: list[Turn]) -> TimeRange | None:
     """The range this conversation is currently looking at.
 
     Newest first, so a follow-up that widens the window sets the scope for the
@@ -165,11 +165,21 @@ def _latest_window(turns: list[Turn]) -> tuple[date, date] | None:
     for turn in reversed(turns):
         if not turn.window:
             continue
+        start_text, end_text = turn.window
         try:
-            return (date.fromisoformat(turn.window[0]), date.fromisoformat(turn.window[1]))
+            if len(start_text) == len(end_text) == 10:
+                first, last = date.fromisoformat(start_text), date.fromisoformat(end_text)
+                if first <= last:
+                    return range_from_dates(first, last)
+                continue
+            start, end = datetime.fromisoformat(start_text), datetime.fromisoformat(end_text)
         except (TypeError, ValueError):
             # A malformed stored range is not worth failing an answer over.
             continue
+        if start.tzinfo is not None and end.tzinfo is not None and start < end:
+            start, end = start.astimezone(DISPLAY_TIMEZONE), end.astimezone(DISPLAY_TIMEZONE)
+            last_day = (end - timedelta(microseconds=1)).date()
+            return TimeRange(start, end, explicit=True, label=f"{start:%Y-%m-%d} 至 {last_day}")
     return None
 
 
@@ -223,11 +233,11 @@ def _scope_statement(dropped: list[str]) -> str | None:
 
 
 def _window_of(answer: Answer) -> tuple[str, str] | None:
-    """This answer's resolved range, as the local ISO dates a `Turn` carries."""
+    """This answer's resolved range, with its half-open bounds and timezone."""
     time_range = getattr(answer.plan, "time_range", None) if answer.plan else None
     if time_range is None:
         return None
-    return (time_range.start.date().isoformat(), time_range.end.date().isoformat())
+    return (time_range.start.isoformat(), time_range.end.isoformat())
 
 
 async def _generate(
@@ -284,7 +294,8 @@ async def retrieve(
     trace: RetrievalTrace | None = None,
     query_vector: list[float] | None = None,
     window_override: tuple[date, date] | None = None,
-    inherited_window: tuple[date, date] | None = None,
+    inherited_window: TimeRange | None = None,
+    time_question: str | None = None,
     corpus_cutoff: datetime | None = None,
 ) -> tuple[list[ChunkHit], Any, dict[str, Any]]:
     """The B4 pipeline, returning hits, the frozen plan, and what happened.
@@ -316,6 +327,7 @@ async def retrieve(
         asked_at=asked_at,
         window_override=window_override,
         inherited_window=inherited_window,
+        time_question=time_question,
     )
     await mark(
         "plan",
@@ -761,6 +773,8 @@ async def _from_cache(
     report: StageReporter,
     bypass: bool = False,
     window_override: tuple[date, date] | None = None,
+    inherited_window: TimeRange | None = None,
+    time_question: str | None = None,
 ) -> tuple[Answer | None, _CacheState]:
     """Serve from cache when it is safe to, and report why when it is not.
 
@@ -772,20 +786,27 @@ async def _from_cache(
     Every failure path returns a miss. A cache that can break the feature is
     worse than no cache, so nothing here raises.
     """
-    # The plan decides how tightly this answer is bound to the corpus. Built
-    # here as well as in `retrieve`: it is a pure function of the question and
-    # the clock, so both calls agree, and threading it through would put a
-    # retrieval concern into the cache's signature for no gain.
-    plan = build_plan(question, asked_at=asked_at, window_override=window_override)
-    fingerprint = corpus_fingerprint(connection, freshness_required=plan.freshness_required)
-    # The override is part of the question as far as the cache is concerned:
-    # the same words over two different ranges are two different questions, and
-    # keying on the words alone would serve one reader the other's window.
+    plan = build_plan(
+        question,
+        asked_at=asked_at,
+        window_override=window_override,
+        inherited_window=inherited_window,
+        time_question=time_question,
+    )
+    corpus = corpus_fingerprint(connection, freshness_required=plan.freshness_required)
+    window = plan.time_range
+    scope = (
+        f"{window.start.isoformat()}/{window.end.isoformat()}/{plan.freshness_required}"
+        if window
+        else "unbounded"
+    )
+    # Both cache paths share the same scope. Semantic similarity between
+    # questions cannot make two different time intervals interchangeable.
+    fingerprint = f"{corpus}|time-v1:{scope}"
     key = answer_key(
         question,
         fingerprint=fingerprint,
         prompt_version=ANSWER_PROMPT_VERSION,
-        window=f"{window_override[0]}..{window_override[1]}" if window_override else None,
     )
     state = _CacheState(
         key=key, fingerprint=fingerprint, allow_semantic=requested_release_version(question) is None
@@ -953,7 +974,7 @@ async def answer_question(
         # that resolved one wins, so a follow-up that widens the window sets
         # the scope for the turns after it rather than being overruled by the
         # first question forever.
-        inherited_window: tuple[date, date] | None = None
+        inherited_window: TimeRange | None = None
         if conversation_id:
             turns = await turns_for(connection, conversation_id)
             standalone, changed = await rewrite(llm, question, turns)
@@ -1001,6 +1022,8 @@ async def answer_question(
             report=report,
             bypass=bypass_cache,
             window_override=window_override,
+            inherited_window=inherited_window,
+            time_question=asked,
         )
         if cached is not None:
             # A cache hit is still a turn. It used to return here untouched,
@@ -1049,6 +1072,7 @@ async def answer_question(
             query_vector=cache_state.vector,
             window_override=window_override,
             inherited_window=inherited_window,
+            time_question=asked,
             corpus_cutoff=corpus_cutoff,
         )
         metrics["cache"] = cache_state.as_metrics()
@@ -1097,18 +1121,21 @@ async def answer_question(
             if no_official_release:
                 metrics["refusal_cause"] = "missing_exact_release_evidence"
             result = Answer(
-                question=question,
+                question=asked,
                 answer_markdown="",
                 citations=[],
                 limitations=[limitation],
                 refused=True,
                 refusal_reason="缺少目标版本的官方证据" if no_official_release else "检索为空",
+                conversation_id=conversation_id,
+                rewritten_question=rewritten,
                 plan=retrieval_plan,
                 metrics=metrics,
                 asked_at=moment,
             )
             if persist:
                 _persist(connection, result)
+                await _extend_thread(result, turns, conversation_id)
             return result
 
         step = time.monotonic()

@@ -18,11 +18,12 @@ import inspect
 from datetime import UTC, date, datetime
 
 from ahr.rag.conversation import Turn
-from ahr.rag.planner import plan
+from ahr.rag.planner import plan, range_from_dates
 from ahr.rag.service import _latest_window, _window_of
 
 ASKED = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
-WEEK = (date(2026, 8, 22), date(2026, 8, 29))
+WEEK_DATES = (date(2026, 8, 22), date(2026, 8, 29))
+WEEK = range_from_dates(*WEEK_DATES)
 
 
 def _turn(window: tuple[str, str] | None) -> Turn:
@@ -57,7 +58,9 @@ def test_the_window_round_trips_through_the_plan() -> None:
     answer = type("A", (), {"plan": resolved})()
     stored = _window_of(answer)  # type: ignore[arg-type]
     assert stored is not None
-    assert _latest_window([_turn(stored)]) is not None
+    restored = _latest_window([_turn(stored)])
+    assert resolved.time_range is not None and restored is not None
+    assert (restored.start, restored.end) == (resolved.time_range.start, resolved.time_range.end)
 
 
 # --- where it ranks -------------------------------------------------------
@@ -101,7 +104,7 @@ def test_inheriting_does_not_promote_the_range_to_a_hard_filter() -> None:
     over from two turns ago is weaker evidence than that, and forcing it would
     make a follow-up unanswerable from anything published a day later."""
     inherited = plan("那安全漏洞呢", asked_at=ASKED, inherited_window=WEEK)
-    typed = plan("那安全漏洞呢", asked_at=ASKED, window_override=WEEK)
+    typed = plan("那安全漏洞呢", asked_at=ASKED, window_override=WEEK_DATES)
     assert typed.freshness_required
     assert inherited.freshness_required == plan("那安全漏洞呢", asked_at=ASKED).freshness_required
 

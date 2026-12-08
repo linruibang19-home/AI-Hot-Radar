@@ -41,6 +41,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | DeepSeek 备用生成日额度与任务优先级 | [0041](0041-deepseek-standby-budget.md) |
 
 | 按仓库和版本选择 GitHub Release 证据 | [0042](0042-exact-github-release-evidence.md) |
+| 保留中文追问的时间范围 | [0043](0043-preserve-rag-followup-time-scope.md) |
 
 ## 维护规则
 
