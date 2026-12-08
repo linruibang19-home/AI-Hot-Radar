@@ -12,6 +12,7 @@ import json
 
 from ahr.processing.llm import LlmUnavailableError
 from ahr.rag import conversation, service
+from ahr.rag.cache import transcript_key
 from ahr.rag.conversation import MAX_REWRITE_CHARS, Turn, rewrite
 
 
@@ -180,18 +181,29 @@ _THREAD = "2c9a1d44-5c1f-4f8e-9c3d-7a1b2c3d4e5f"
 async def test_a_warm_transcript_costs_no_database_query(monkeypatch) -> None:
     """The point of the layer. Every follow-up ran a five-table join to recover
     at most six short strings, on the request path, before retrieval started."""
+    window = ("2026-11-30T10:05:00+08:00", "2026-12-07T10:05:00+08:00")
     warm = json.dumps(
-        [{"question": "Qwen3.8-Max 的参数量是多少？", "citedTitles": ["阿里发布 Qwen3.8-Max"]}],
+        [
+            {
+                "question": "Qwen3.8-Max 的参数量是多少？",
+                "citedTitles": ["阿里发布 Qwen3.8-Max"],
+                "window": window,
+            }
+        ],
         ensure_ascii=False,
     )
-    cache = _Cache({f"ahr:rag:v1:thread:{_THREAD}": warm})
+    cache = _Cache({transcript_key(_THREAD): warm})
     monkeypatch.setattr(conversation, "cache_client", lambda: cache)
     db = _Db([])
 
     turns = await conversation.turns_for(db, _THREAD)
 
     assert turns == [
-        Turn(question="Qwen3.8-Max 的参数量是多少？", cited_titles=("阿里发布 Qwen3.8-Max",))
+        Turn(
+            question="Qwen3.8-Max 的参数量是多少？",
+            cited_titles=("阿里发布 Qwen3.8-Max",),
+            window=window,
+        )
     ]
     assert db.queries == []
 
@@ -207,14 +219,14 @@ async def test_a_cold_transcript_falls_back_and_warms_itself(monkeypatch) -> Non
 
     assert [t.question for t in turns] == ["Kimi K3 用的是什么量化格式？"]
     assert len(db.queries) == 1
-    assert cache.writes and cache.writes[0][0] == f"ahr:rag:v1:thread:{_THREAD}"
+    assert cache.writes and cache.writes[0][0] == transcript_key(_THREAD)
 
 
 async def test_an_empty_thread_is_cached_rather_than_re_queried(monkeypatch) -> None:
     """`None` and `[]` are different answers. Collapsing them would send a
     five-table join after the empty result it already had — on every thread's
     first question, which is the most common case there is."""
-    cache = _Cache({f"ahr:rag:v1:thread:{_THREAD}": "[]"})
+    cache = _Cache({transcript_key(_THREAD): "[]"})
     monkeypatch.setattr(conversation, "cache_client", lambda: cache)
     db = _Db([("should not be read", None, None, [])])
 
