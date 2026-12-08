@@ -38,6 +38,8 @@ class ChunkFacts:
     story_id: str | None
     source_id: str
     source_tier: str
+    github_repository: str | None = None
+    canonical_url: str = ""
 
 
 def load_chunk_facts(connection: Any, chunk_ids: list[str]) -> dict[str, ChunkFacts]:
@@ -47,7 +49,10 @@ def load_chunk_facts(connection: Any, chunk_ids: list[str]) -> dict[str, ChunkFa
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT ch.id::text, ci.id::text, ci.story_id::text, s.id, s.source_tier
+            SELECT ch.id::text, ci.id::text, ci.story_id::text, s.id, s.source_tier,
+                   CASE WHEN s.profile = 'github_release_api' AND ch.is_active
+                         AND ci.current_revision_id = cr.id AND cr.quality_decision = 'ACCEPTED'
+                        THEN s.repository END, ci.canonical_url
               FROM content_chunk ch
               JOIN content_revision cr ON cr.id = ch.content_revision_id
               JOIN content_item ci ON ci.id = cr.content_item_id
@@ -63,6 +68,8 @@ def load_chunk_facts(connection: Any, chunk_ids: list[str]) -> dict[str, ChunkFa
                 story_id=row[2],
                 source_id=row[3],
                 source_tier=row[4] or "secondary",
+                github_repository=row[5],
+                canonical_url=row[6] or "",
             )
             for row in cursor.fetchall()
         }
