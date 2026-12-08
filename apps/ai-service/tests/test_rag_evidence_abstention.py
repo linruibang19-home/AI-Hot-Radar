@@ -27,10 +27,11 @@ class Passage:
     tag: str
     published: datetime
     text: str
+    canonical_url: str | None = None
 
     @property
     def url(self) -> str:
-        return f"https://github.com/{self.repo}/releases/tag/{self.tag}"
+        return self.canonical_url or f"https://github.com/{self.repo}/releases/tag/{self.tag}"
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class Replay:
     question: str
     claim: str
     direct: Passage
-    weak: Passage
+    weak: Passage | None = None
 
 
 JAVA = Replay(
@@ -77,6 +78,18 @@ PYTHON = Replay(
         "ensure streams are always closed",
     ),
 )
+PRICING = Replay(
+    "Claude Opus 5.5 的每百万 token 缓存读取价格相比 Opus 5 降了多少？",
+    "每百万 token 的缓存读取价格从 $0.50 降至 $0.20，下降 60%",
+    Passage(
+        "opus-cache-price",
+        "Anthropic",
+        "Claude Opus 5.5 pricing",
+        datetime(2026, 9, 22, tzinfo=UTC),
+        "Prices per 1M tokens | Claude Opus 5.5 | Claude Opus 5\nCache reads | $0.20 | $0.50",
+        "https://www.anthropic.com/claude-opus-5-5",
+    ),
+)
 
 
 async def _replay(
@@ -86,11 +99,15 @@ async def _replay(
     has_direct: bool,
     draft_asserts: bool,
     weak_score: float = 0.12,
+    draft_claim: str | None = None,
+    second_claim: str | None = None,
 ) -> service.Answer:
     # Python's weak paragraph is in the same official release. Keep the same
     # hit in both arms and only expose the supporting sibling in the positive arm.
-    same_release = pair.weak.url == pair.direct.url
-    hit = pair.direct if has_direct and not same_release else pair.weak
+    weak = pair.weak or pair.direct
+    same_release = weak != pair.direct and weak.url == pair.direct.url
+    hit = pair.direct if has_direct and not same_release else weak
+    claim = draft_claim or pair.claim
     parent_passages = (pair.direct, hit) if has_direct and same_release else (hit,)
     by_id = {passage.id: passage for passage in parent_passages}
     parent_text = "\n\n".join(passage.text for passage in parent_passages)
@@ -162,16 +179,21 @@ async def _replay(
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
 
     async def summarize(*, user_prompt: str, **_kwargs) -> tuple[str, TokenUsage]:
-        assert hit.text in user_prompt
-        assert (pair.direct.text in user_prompt) is has_direct
+        assert json.dumps(hit.text, ensure_ascii=False)[1:-1] in user_prompt
+        assert (json.dumps(pair.direct.text, ensure_ascii=False)[1:-1] in user_prompt) is has_direct
+        if "候选答案 JSON：" in user_prompt:
+            return '{"verdict":"ok"}', TokenUsage()
+        sentences = [claim, second_claim] if second_claim else [claim]
         raw = {
-            "answer_markdown": f"{pair.claim} [E1]。" if draft_asserts else "",
-            "claims": [{"text": pair.claim, "evidence_ids": ["E1"]}] if draft_asserts else [],
+            "answer_markdown": "\n".join(f"{line} [E1]。" for line in sentences)
+            if draft_asserts
+            else "",
+            "claims": [{"text": claim, "evidence_ids": ["E1"]}] if draft_asserts else [],
         }
         return json.dumps(raw, ensure_ascii=False), TokenUsage()
 
     async def score(query: str, documents: list[str], *, top_n: int):
-        assert pair.claim in query
+        assert claim in query or (second_claim and second_claim in query)
         ranked = [
             (index, 0.92 if pair.direct.text in text else weak_score)
             for index, text in enumerate(documents)
@@ -247,7 +269,7 @@ async def test_model_abstention_with_only_weak_evidence(
     assert answer.metrics["refusal_cause"] == "model_declined"
 
 
-async def test_audit_distinguishes_false_refusal_from_bad_citation(
+async def test_audit_flags_false_refusal_even_when_no_bad_citation_was_published(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     declined = await _replay(monkeypatch, PYTHON, has_direct=True, draft_asserts=False)
@@ -257,11 +279,65 @@ async def test_audit_distinguishes_false_refusal_from_bad_citation(
         "refusal_cause": "model_declined",
     }
 
-    mis_scored = await _replay(
-        monkeypatch, PYTHON, has_direct=False, draft_asserts=True, weak_score=0.92
+
+@pytest.mark.parametrize("has_direct", [True, False], ids=["direct", "high-score-mismatch"])
+@pytest.mark.parametrize("pair", [JAVA, PYTHON], ids=["version", "same-page"])
+async def test_high_relevance_does_not_override_the_cited_passage(
+    monkeypatch: pytest.MonkeyPatch, pair: Replay, has_direct: bool
+) -> None:
+    answer = await _replay(
+        monkeypatch, pair, has_direct=has_direct, draft_asserts=True, weak_score=0.95
     )
-    assert _audit(PYTHON, mis_scored, has_direct=False) == {
-        "false_refusal": False,
-        "unsupported_citations": [(PYTHON.claim + "。", PYTHON.weak.id)],
-        "refusal_cause": None,
-    }
+    report = _audit(pair, answer, has_direct=has_direct)
+    assert not report["false_refusal"], report
+    assert not report["unsupported_citations"], report
+    assert answer.refused is not has_direct, report
+    assert [citation.chunk_id for citation in answer.citations] == (
+        [pair.direct.id] if has_direct else []
+    )
+    if has_direct:
+        assert answer.citations[0].support_score == 0.92
+    else:
+        assert answer.metrics["support"]["scored"] == 1
+        assert answer.metrics["citation_pairs_rejected"] == 1
+        assert answer.metrics["refusal_cause"] == "citation_target_mismatch"
+
+
+async def test_shared_marker_stays_on_the_supported_sentence_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supported = "OpenAI Python SDK v2.9.0 修复了流关闭"
+    answer = await _replay(
+        monkeypatch,
+        PYTHON,
+        has_direct=False,
+        draft_asserts=True,
+        weak_score=0.95,
+        second_claim=supported,
+    )
+    assert not answer.refused
+    assert [sentence.text for sentence in cited_sentences(answer.answer_markdown)] == [
+        supported + "。"
+    ]
+    assert PYTHON.weak is not None
+    assert len(answer.citations) == 1 and answer.citations[0].excerpt == PYTHON.weak.text
+    assert answer.citations[0].claim_text == supported + "。"
+    assert answer.citations[0].support_score is None
+
+
+@pytest.mark.parametrize("correct", [True, False], ids=["original-price", "reversed-denominator"])
+async def test_high_relevance_cannot_validate_the_wrong_price_denominator(
+    monkeypatch: pytest.MonkeyPatch, correct: bool
+) -> None:
+    claim = PRICING.claim if correct else PRICING.claim.replace("60%", "150%")
+    answer = await _replay(
+        monkeypatch, PRICING, has_direct=True, draft_asserts=True, draft_claim=claim
+    )
+    report = _audit(PRICING, answer, has_direct=correct)
+    assert not report["false_refusal"], report
+    assert not report["unsupported_citations"], report
+    assert answer.refused is not correct, report
+    if correct:
+        assert answer.citations[0].excerpt == PRICING.direct.text
+    else:
+        assert answer.metrics["numeric_audit"]["status"] == "invalid_fail_closed"

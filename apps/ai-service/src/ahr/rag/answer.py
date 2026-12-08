@@ -106,6 +106,13 @@ _NUMERIC_RELATION_RE = re.compile(
 _CURRENCY_VALUE_RE = re.compile(r"[$￥¥]\s*\d+(?:[.,]\d+)*")
 _PERCENT_VALUE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[%％]")
 _CHANGE_WORD_RE = re.compile(r"降|减|便宜|低|省|涨|升|增|高|贵|多|少|打折|折扣")
+_ORDERED_PRICE_CHANGE_RE = re.compile(
+    rf"从\s*(?P<before>{_CURRENCY_VALUE_RE.pattern})\s*"
+    r"(?P<direction>降|下降|降低|涨|上涨|上升|提高|升)(?:至|到)\s*"
+    rf"(?P<after>{_CURRENCY_VALUE_RE.pattern})\s*[，,]?\s*"
+    r"(?P<change>下降|下跌|降幅|降低|减少|上涨|上升|升幅|涨幅|增长|提高)"
+    r"(?:约为|为|了|约)?\s*(?P<percent>\d+(?:\.\d+)?)\s*[%％]"
+)
 
 # Bare evidence labels, including ranges: `E3`, `E6-E10`, `E6–E10`.
 _BARE_LABEL_RE = re.compile(r"\bE\d+(?:\s*[-–—~]\s*E?\d+)?")
@@ -493,6 +500,24 @@ def has_unsafe_percentage_currency_mix(answer_markdown: str) -> bool:
     P0 joined them with 「，即」, which stays inside one clause.
     """
     for sentence in re.split(r"[。！？!?；;\n]", answer_markdown):
+        plain = sentence.replace("**", "").replace("__", "").replace("`", "")
+        for change in _ORDERED_PRICE_CHANGE_RE.finditer(plain):
+            before, after = change["before"], change["after"]
+            if before[0].replace("￥", "¥") != after[0].replace("￥", "¥"):
+                continue
+            old, new = _currency_amount(before), _currency_amount(after)
+            if old is None or new is None:
+                continue
+            decreasing = "降" in change["direction"]
+            stated_decrease = change["change"] in {"下降", "下跌", "降幅", "降低", "减少"}
+            delta = old - new if decreasing else new - old
+            if (
+                old <= 0
+                or decreasing != stated_decrease
+                or delta <= 0
+                or abs(delta / old * 100 - float(change["percent"])) > _PERCENT_TOLERANCE
+            ):
+                return True
         percents = [float(m) for m in _PERCENT_VALUE_RE.findall(sentence)]
         amounts = [_currency_amount(m) for m in _CURRENCY_VALUE_RE.findall(sentence)]
         prices = [p for p in amounts if p is not None and p > 0]
@@ -967,7 +992,11 @@ _BOUND_CITATION_RE = re.compile(r"\[(\d+)\]")
 _BOUND_SENTENCE_RE = re.compile(r"[^。！？\n]+(?:[。！？](?:\s*\[\d+\])*)?")
 
 
-def drop_uncited_sentences(answer_markdown: str) -> tuple[str, int, list[str]]:
+def drop_uncited_sentences(
+    answer_markdown: str,
+    *,
+    rejected_citations: dict[tuple[int, int], set[int]] | None = None,
+) -> tuple[str, int, list[str]]:
     """Delete factual prose the model failed to anchor, never invent a source.
 
     Prompt compliance is stochastic; publication safety cannot be. A prose
@@ -983,7 +1012,8 @@ def drop_uncited_sentences(answer_markdown: str) -> tuple[str, int, list[str]]:
     """
     kept_lines: list[str] = []
     removed: list[str] = []
-    for line in answer_markdown.splitlines():
+    rejected = rejected_citations or {}
+    for line_index, line in enumerate(answer_markdown.splitlines()):
         stripped = line.strip()
         if not stripped:
             if kept_lines and kept_lines[-1]:
@@ -993,6 +1023,14 @@ def drop_uncited_sentences(answer_markdown: str) -> tuple[str, int, list[str]]:
         bullet = stripped.startswith("- ")
         content = stripped[2:].strip() if bullet else stripped
         sentences = [part.strip() for part in _BOUND_SENTENCE_RE.findall(content) if part.strip()]
+        for index, part in enumerate(sentences):
+            invalid = rejected.get((line_index, index), set())
+            if invalid:
+
+                def retain_marker(match: re.Match[str], invalid: set[int] = invalid) -> str:
+                    return "" if int(match[1]) in invalid else match[0]
+
+                sentences[index] = _BOUND_CITATION_RE.sub(retain_marker, part).strip()
         grounded = [part for part in sentences if _BOUND_CITATION_RE.search(part)]
         removed.extend(part for part in sentences if not _BOUND_CITATION_RE.search(part))
         if grounded:

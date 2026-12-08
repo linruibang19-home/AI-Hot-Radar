@@ -259,6 +259,19 @@ def test_numeric_audit_rejections_are_named_for_the_fix_they_need() -> None:
     assert _numeric_audit_rejection(safe) is None
 
 
+@pytest.mark.parametrize(
+    ("claim", "unsafe"),
+    [
+        ("从 **$0.20** 涨至 **$0.50**，上涨约 150%。", False),
+        ("从 $0.50 降至 $0.20，下降 150%。", True),
+        ("从 $0.50 降至 $0.20，上涨 60%。", True),
+        ("从 $0.50 降至 $0.20，降幅为 60%。", False),
+    ],
+)
+def test_ordered_price_changes_use_the_initial_price(claim: str, unsafe: bool) -> None:
+    assert has_unsafe_percentage_currency_mix(claim) is unsafe
+
+
 def test_uncited_sentences_are_removed_without_borrowing_a_source() -> None:
     cleaned, removed, _ = drop_uncited_sentences(
         "无引用概括。事实 A。[1] 事实 B[2]。\n\n- 邻近但无引用。\n- 可核对事实。[2]"
