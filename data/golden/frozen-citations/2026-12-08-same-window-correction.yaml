@@ -1,0 +1,56 @@
+id: TASK-M4-016
+asked_at: 2026-11-26T03:00:00Z
+window: [2026-11-19T11:00:00+08:00, 2026-11-26T11:00:00+08:00]
+passages:
+  archived-cutoff:
+    title: OpenAI API Deprecations (historical revision)
+    url: https://spybara.com/openai/api/history/docs/en/2026-11-23-2358..2026-11-24-0902/deprecations/#update-to-open-ai-s-self-serve-fine-tuning
+    observed_at: 2026-11-24T09:02:00Z
+    text: "Jan 6, 2027 | Active existing customers will no longer be able to create new fine-tuning jobs on this date."
+    claim: OpenAI 自助微调新建任务的截止日是 2027-01-06
+  official-correction:
+    title: OpenAI API Deprecations (cutoff correction)
+    url: https://developers.openai.com/api/docs/deprecations#update-to-openais-self-serve-fine-tuning
+    observed_at: 2026-11-25T04:00:00Z
+    text: "We previously announced January 6, 2027, as the cutoff for creating new self-serve fine-tuning jobs. We’re moving that cutoff up to December 15, 2026."
+    claim: OpenAI 自助微调新建任务的截止日是 2026-12-15
+# The table-only control reuses corrected-cutoff from 2026-12-08-freshness.yaml.
+cases:
+  - id: present-despite-old-ranked-first
+    question: 现在 OpenAI 自助微调新建任务的截止日是哪一天？
+    available: [archived-cutoff, official-correction]
+    expects_citation: official-correction
+    expects_date: '2026-12-15'
+  - id: present-with-folded-candidates
+    question: 目前 OpenAI 自助微调的新建任务截止日期是哪一天？
+    available: [archived-cutoff, official-correction]
+    story: same-policy-announcement
+    expects_citation: official-correction
+    expects_date: '2026-12-15'
+  - id: before-correction-with-both-notices
+    question: 最近一周的 OpenAI 自助微调通知里，更正前的新建任务截止日是哪一天？
+    available: [official-correction, archived-cutoff]
+    expects_citation: archived-cutoff
+    expects_date: '2027-01-06'
+  - id: competing-dates-without-replacement
+    question: 现在 OpenAI 自助微调新建任务的截止日是哪一天？
+    available: [archived-cutoff, corrected-cutoff]
+    expects_citation: null
+  - id: old-archive-only
+    question: 当前 OpenAI 自助微调新建任务的截止日是哪一天？
+    available: [archived-cutoff]
+    expects_citation: null
+  - id: before-correction-original-missing
+    question: 最近一周的 OpenAI 自助微调通知里，更正前的新建任务截止日是哪一天？
+    available: [official-correction]
+    expects_citation: null
+  - id: explicit-correction-alone
+    question: 现在 OpenAI 自助微调新建任务的截止日是哪一天？
+    available: [official-correction]
+    expects_citation: official-correction
+    expects_date: '2026-12-15'
+  - id: current-official-table-alone
+    question: 目前 OpenAI 自助微调新建任务的截止日是哪一天？
+    available: [corrected-cutoff]
+    expects_citation: corrected-cutoff
+    expects_date: '2026-12-15'

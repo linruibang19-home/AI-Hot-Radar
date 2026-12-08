@@ -12,6 +12,7 @@ silently discard that evidence.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -68,6 +69,7 @@ from ahr.rag.citation_checks import check_citation_targets
 from ahr.rag.conversation import Turn, remember, resolve_entity_followup, rewrite, turns_for
 from ahr.rag.dimensions import Candidate, apply_dimensions
 from ahr.rag.embeddings import EmbeddingClient
+from ahr.rag.fine_tuning_cutoff import cutoff_scope, resolve_cutoff
 from ahr.rag.folding import fold_by_story, load_chunk_facts, main_source_first
 from ahr.rag.fusion import apply_boosts, reciprocal_rank_fusion
 from ahr.rag.incremental import AnswerStream, JsonStringExtractor
@@ -836,6 +838,8 @@ async def _from_cache(
     # questions cannot make two different time intervals interchangeable.
     # The semantic index also excludes answers cached under an older gate.
     fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|{ANSWER_PIPELINE_VERSION}|time-v1:{scope}"
+    if revision_scope := cutoff_scope(question, plan):
+        fingerprint += f"|fine-tuning-cutoff:{revision_scope}"
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
     key = answer_key(
@@ -1142,11 +1146,24 @@ async def answer_question(
         )
         metrics["cache"] = cache_state.as_metrics()
         step = time.monotonic()
+        cutoff = None
+        revision_scope = cutoff_scope(question, retrieval_plan)
+        if revision_scope:
+            # Resolve conflicting notices before story folding can hide a revision.
+            candidates = load_evidence(
+                connection, [hit.chunk_id for hit in hits], limit=MAX_EVIDENCE * 6
+            )
+            cutoff = resolve_cutoff(revision_scope, candidates)
+            metrics["fine_tuning_cutoff"] = {
+                "scope": revision_scope,
+                "resolved": cutoff is not None,
+            }
+            hits = [hit for hit in hits if cutoff and hit.chunk_id == cutoff.evidence.chunk_id]
         chunk_ids, selection_stats = select_evidence(
             connection, hits, question=question, trace=trace
         )
         metrics["selection"] = selection_stats
-        evidence = load_evidence(connection, chunk_ids)
+        evidence = [cutoff.evidence] if cutoff else load_evidence(connection, chunk_ids)
         metrics["stages_ms"]["select"] = int((time.monotonic() - step) * 1000)
         await report(
             "select",
@@ -1165,7 +1182,7 @@ async def answer_question(
         siblings: dict[str, Siblings] = {}
         original_chunks = {item.chunk_id: item.text for item in evidence}
         for item in evidence:
-            parent = expand_parent(connection, item.chunk_id)
+            parent = expand_parent(connection, item.chunk_id) if cutoff is None else None
             if parent is None:
                 continue
             tiers[parent.tier] = tiers.get(parent.tier, 0) + 1
@@ -1179,7 +1196,11 @@ async def answer_question(
 
         if not evidence:
             no_official_release = selection_stats.get("release_evidence_missing")
-            if no_official_release:
+            if revision_scope:
+                metrics["refusal_cause"] = "fine_tuning_cutoff_unresolved"
+                refusal = "证据不足，无法确认所问时间的 OpenAI 自助微调截止日"
+                limitations = []
+            elif no_official_release:
                 metrics["refusal_cause"] = "missing_exact_release_evidence"
                 refusal = "缺少目标版本的官方证据"
                 limitations = [
@@ -1213,14 +1234,27 @@ async def answer_question(
         step = time.monotonic()
         await report("generate", {"ms": 0, "started": True})
         try:
-            with standby_for(standby):
-                raw, usage = await _generate(
-                    llm,
-                    system_prompt=SYSTEM_PROMPT,
-                    user_prompt=build_user_prompt(question, evidence, retrieval_plan),
-                    evidence=evidence,
-                    on_delta=on_delta,
+            if cutoff:
+                label = cutoff.evidence.label
+                date_scope = "更正前原定为" if revision_scope == "before_correction" else "是"
+                claim = f"OpenAI 自助微调的新建任务截止日{date_scope} {cutoff.deadline.isoformat()}"
+                raw = json.dumps(
+                    {
+                        "answer_markdown": f"{claim} [{label}]。",
+                        "claims": [{"text": claim, "evidence_ids": [label]}],
+                    },
+                    ensure_ascii=False,
                 )
+                usage = TokenUsage()
+            else:
+                with standby_for(standby):
+                    raw, usage = await _generate(
+                        llm,
+                        system_prompt=SYSTEM_PROMPT,
+                        user_prompt=build_user_prompt(question, evidence, retrieval_plan),
+                        evidence=evidence,
+                        on_delta=on_delta,
+                    )
         except LlmUnavailableError as exc:
             logger.warning("generation failed: %s", exc)
             # Labelled, like every other refusal. Without this the evaluation
@@ -1247,7 +1281,7 @@ async def answer_question(
         parsed = parse_model_output(raw)
         numeric_audit = {"triggered": False, "status": "skipped", "ms": 0}
         candidate_markdown = str(parsed.get("answer_markdown") or "")
-        if needs_numeric_relation_audit(candidate_markdown):
+        if cutoff is None and needs_numeric_relation_audit(candidate_markdown):
             numeric_audit["triggered"] = True
             audit_started = time.monotonic()
             try:
@@ -1547,9 +1581,11 @@ async def answer_question(
                 "prompt_tokens": usage.prompt_tokens,
                 "completion_tokens": usage.completion_tokens,
                 "cached_tokens": usage.cached_tokens,
-                "prompt_version": ANSWER_PROMPT_VERSION,
+                "prompt_version": None if cutoff else ANSWER_PROMPT_VERSION,
                 "model_config_version": usage.model.version
                 if usage.model
+                else None
+                if cutoff
                 else llm.model_config_version,
                 "thinking_enabled": False,
             }
@@ -1562,7 +1598,8 @@ async def answer_question(
         # expensive one per call — reported its tokens solely into this query's
         # own metrics blob. Any spend report built from `llm_usage` was
         # therefore quietly excluding the thing most worth watching.
-        _record_answer_usage(connection, client=llm, usage=usage, serving=persist)
+        if cutoff is None:
+            _record_answer_usage(connection, client=llm, usage=usage, serving=persist)
 
         # Support scoring used to sit here, after the answer was already fixed.
         # It has moved above `check_invariants`, because a score that arrives
@@ -1592,7 +1629,7 @@ async def answer_question(
             conversation_id=conversation_id,
             rewritten_question=rewritten,
             plan=retrieval_plan,
-            model=usage.model.name if usage.model else llm.model_name,
+            model=None if cutoff else (usage.model.name if usage.model else llm.model_name),
             metrics=metrics,
             asked_at=moment,
             considered=[] if credential_blocked else summarise_considered(evidence),
