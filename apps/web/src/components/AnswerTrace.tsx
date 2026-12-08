@@ -51,6 +51,11 @@ const OUTCOMES: Record<
     className: "trace-dropped",
     hint: "同一篇文档已经占了 2 段。一篇文档无论多长，仍然只是一个来源",
   },
+  dropped_entity_scope: {
+    label: "非目标实体",
+    className: "trace-dropped",
+    hint: "候选没有被标注为所选实体的主题资料",
+  },
   dropped_source_cap: {
     label: "同信源超额",
     className: "trace-dropped",

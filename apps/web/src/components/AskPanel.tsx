@@ -517,7 +517,7 @@ function ChatTurn({
               is only what silently changes what the answer can say: how the
               question was read, and over what window. Everything else moved
               into the funnel disclosure at the bottom, stated once. */}
-          {turn.plan && (turn.plan.query_type || turn.plan.time_range) && (
+          {turn.kind !== "clarification" && turn.plan && (turn.plan.query_type || turn.plan.time_range) && (
             <div className="ask-plan">
               {turn.plan.query_type && (
                 <span className="ask-plan-chip">
@@ -561,7 +561,9 @@ function ChatTurn({
             </p>
           )}
 
-          {turn.refused ? (
+          {turn.kind === "clarification" ? (
+            <p className="ask-kind" role="status">{turn.answerMarkdown}</p>
+          ) : turn.refused ? (
             <div className="ask-refusal">
               <strong>没有足够证据回答这个问题。</strong>
               <p>
@@ -724,9 +726,11 @@ function ChatTurn({
               `AnswerTrace`. Kept out here it had to sit either beside a
               shrunken disclosure or below the whole open panel, and the second
               put it a screen and a half from the control that moved it. */}
-          <div className="ask-foot">
-            <AnswerTrace turn={turn} />
-          </div>
+          {turn.kind !== "clarification" && (
+            <div className="ask-foot">
+              <AnswerTrace turn={turn} />
+            </div>
+          )}
         </div>
       </div>
     </article>
@@ -987,7 +991,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 // this page; only resuming after a reload is lost.
               }
             }
-            if (landed.queryId) {
+            if (landed.queryId && landed.kind !== "clarification") {
               fetch(
                 `/api/ask?suggestions=${encodeURIComponent(landed.queryId)}`,
                 { signal },

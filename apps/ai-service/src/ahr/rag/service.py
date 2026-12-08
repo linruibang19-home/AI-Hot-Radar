@@ -63,7 +63,7 @@ from ahr.rag.cache import (
     semantic_remember,
 )
 from ahr.rag.cache import client as cache_client
-from ahr.rag.conversation import Turn, remember, rewrite, turns_for
+from ahr.rag.conversation import Turn, remember, resolve_entity_followup, rewrite, turns_for
 from ahr.rag.dimensions import Candidate, apply_dimensions
 from ahr.rag.embeddings import EmbeddingClient
 from ahr.rag.folding import fold_by_story, load_chunk_facts, main_source_first
@@ -106,6 +106,7 @@ from ahr.rag.temporal import Scored, apply_temporal_fit
 from ahr.rag.trace import (
     DROPPED_BUDGET,
     DROPPED_DOCUMENT_CAP,
+    DROPPED_ENTITY_SCOPE,
     DROPPED_SOURCE_CAP,
     DROPPED_STORY_FOLD,
     EVIDENCE_UNCITED,
@@ -121,6 +122,7 @@ logger = logging.getLogger(__name__)
 # enough for "llama.cpp shipped these versions" to still be answerable from
 # llama.cpp, and not enough for one publisher to fill a ten-slot budget.
 MAX_PER_SOURCE = 3
+FOLLOWUP_EVIDENCE_MISSING = "检索范围内没有找到该实体的原文证据"
 
 # Kept as the default depth; the per-question choice lives in `router.py`.
 RERANK_CANDIDATES = DEFAULT_CANDIDATES
@@ -296,6 +298,7 @@ async def retrieve(
     window_override: tuple[date, date] | None = None,
     inherited_window: TimeRange | None = None,
     time_question: str | None = None,
+    followup_entity_id: str | None = None,
     corpus_cutoff: datetime | None = None,
 ) -> tuple[list[ChunkHit], Any, dict[str, Any]]:
     """The B4 pipeline, returning hits, the frozen plan, and what happened.
@@ -328,6 +331,7 @@ async def retrieve(
         window_override=window_override,
         inherited_window=inherited_window,
         time_question=time_question,
+        strict_inherited_window=followup_entity_id is not None,
     )
     await mark(
         "plan",
@@ -361,7 +365,11 @@ async def retrieve(
     # question 「智谱最近发布了什么」 also search for GLM and Zhipu — and keyword
     # retrieval is the channel that matches strings, so the expansion has to
     # reach it before it runs.
-    query_entities = resolve_query_entities(connection, question)
+    query_entities = (
+        frozenset({followup_entity_id})
+        if followup_entity_id
+        else resolve_query_entities(connection, question)
+    )
     query_family_entities = expand_vendor_entity_ids(connection, query_entities)
     aliases = expand_vendor_aliases(connection, query_entities)
     names = entity_names(connection, query_entities)
@@ -396,6 +404,16 @@ async def retrieve(
     step = time.monotonic()
     fused = reciprocal_rank_fusion(channels)
     metadata = load_item_metadata(connection, sorted({h.content_item_id for h in fused}))
+    if followup_entity_id:
+        excluded = {
+            hit.chunk_id: DROPPED_ENTITY_SCOPE
+            for hit in fused
+            if followup_entity_id
+            not in metadata.get(hit.content_item_id, {}).get("subject_entities", ())
+        }
+        fused = [hit for hit in fused if hit.chunk_id not in excluded]
+        if trace is not None:
+            trace.record_outcomes(excluded)
     fused = apply_boosts(
         fused,
         metadata,
@@ -785,6 +803,7 @@ async def _from_cache(
     window_override: tuple[date, date] | None = None,
     inherited_window: TimeRange | None = None,
     time_question: str | None = None,
+    followup_entity_id: str | None = None,
 ) -> tuple[Answer | None, _CacheState]:
     """Serve from cache when it is safe to, and report why when it is not.
 
@@ -802,6 +821,7 @@ async def _from_cache(
         window_override=window_override,
         inherited_window=inherited_window,
         time_question=time_question,
+        strict_inherited_window=followup_entity_id is not None,
     )
     corpus = corpus_fingerprint(connection, freshness_required=plan.freshness_required)
     window = plan.time_range
@@ -813,6 +833,8 @@ async def _from_cache(
     # Both cache paths share the same scope. Semantic similarity between
     # questions cannot make two different time intervals interchangeable.
     fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|time-v1:{scope}"
+    if followup_entity_id:
+        fingerprint += f"|subject:{followup_entity_id}"
     key = answer_key(
         question,
         fingerprint=fingerprint,
@@ -980,6 +1002,7 @@ async def answer_question(
         asked = question
         rewritten: str | None = None
         turns: list[Turn] = []
+        followup_entity_id: str | None = None
         # The range this conversation is already looking at. The newest turn
         # that resolved one wins, so a follow-up that widens the window sets
         # the scope for the turns after it rather than being overruled by the
@@ -987,11 +1010,37 @@ async def answer_question(
         inherited_window: TimeRange | None = None
         if conversation_id:
             turns = await turns_for(connection, conversation_id)
-            standalone, changed = await rewrite(llm, question, turns)
-            if changed:
+            inherited_window = _latest_window(turns)
+            followup = resolve_entity_followup(connection, question, turns)
+            if followup and followup.choices:
+                choices = "、".join(f"「{name}」" for name in followup.choices)
+                result = Answer(
+                    question=asked,
+                    answer_markdown=f"你指的是 {choices} 中的哪一个？请回复明确的名称。",
+                    citations=[],
+                    kind="clarification",
+                    plan=build_plan(
+                        asked,
+                        asked_at=moment,
+                        window_override=window_override,
+                        inherited_window=inherited_window,
+                    ),
+                    metrics={"route": "clarification"},
+                    asked_at=moment,
+                    conversation_id=conversation_id,
+                )
+                if persist:
+                    _persist(connection, result)
+                    await _extend_thread(result, turns, conversation_id)
+                return result
+            if followup and followup.entity:
+                standalone = followup.question
+                followup_entity_id = followup.entity.entity_id
+            else:
+                standalone, _ = await rewrite(llm, question, turns)
+            if standalone != question:
                 rewritten = standalone
                 question = standalone
-            inherited_window = _latest_window(turns)
 
         # Before the cache and before retrieval. A question about the site is
         # not a question the index can answer, and retrieval always returns a
@@ -1034,6 +1083,7 @@ async def answer_question(
             window_override=window_override,
             inherited_window=inherited_window,
             time_question=asked,
+            followup_entity_id=followup_entity_id,
         )
         if cached is not None:
             # A cache hit is still a turn. It used to return here untouched,
@@ -1084,6 +1134,7 @@ async def answer_question(
             window_override=window_override,
             inherited_window=inherited_window,
             time_question=asked,
+            followup_entity_id=followup_entity_id,
             corpus_cutoff=corpus_cutoff,
         )
         metrics["cache"] = cache_state.as_metrics()
@@ -1124,20 +1175,26 @@ async def answer_question(
 
         if not evidence:
             no_official_release = selection_stats.get("release_evidence_missing")
-            limitation = (
-                f"本次检索未找到 {selection_stats['requested_release_version']} 的官方发布说明"
-                if no_official_release
-                else "检索没有返回任何内容"
-            )
             if no_official_release:
                 metrics["refusal_cause"] = "missing_exact_release_evidence"
+                refusal = "缺少目标版本的官方证据"
+                limitations = [
+                    f"本次检索未找到 {selection_stats['requested_release_version']} 的官方发布说明"
+                ]
+            elif followup_entity_id:
+                metrics["refusal_cause"] = "missing_followup_entity_evidence"
+                refusal = FOLLOWUP_EVIDENCE_MISSING
+                limitations = []
+            else:
+                refusal = "检索为空"
+                limitations = ["检索没有返回任何内容"]
             result = Answer(
                 question=asked,
                 answer_markdown="",
                 citations=[],
-                limitations=[limitation],
+                limitations=limitations,
                 refused=True,
-                refusal_reason="缺少目标版本的官方证据" if no_official_release else "检索为空",
+                refusal_reason=refusal,
                 conversation_id=conversation_id,
                 rewritten_question=rewritten,
                 plan=retrieval_plan,
@@ -1614,18 +1671,24 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     # no column is needed, because `retrieval_plan.question` has been recording
     # the issued form since the planner shipped.
     issued = str(plan.get("question") or "")
+    metrics = row[5] or {}
+    refused = row[3] == "REFUSED"
+    refusal = "检索到的内容不足以回答这个问题" if refused else None
+    if refused and metrics.get("refusal_cause") == "missing_followup_entity_evidence":
+        refusal = FOLLOWUP_EVIDENCE_MISSING
     return {
         "queryId": row[0],
         "question": row[1],
         "answerMarkdown": row[2] or "",
-        "refused": row[3] == "REFUSED",
-        "refusalReason": "检索到的内容不足以回答这个问题" if row[3] == "REFUSED" else None,
+        "refused": refused,
+        "refusalReason": refusal,
         # V015. Before that column existed this was hard-coded to `[]`, so a
         # permalink showed the answer with its qualifications stripped off —
         # a more confident version of what was actually said.
         "limitations": row[7] or [],
         "plan": plan,
-        "metrics": row[5] or {},
+        "metrics": metrics,
+        "kind": "clarification" if metrics.get("route") == "clarification" else "rag",
         "askedAt": plan.get("asked_at") or (row[6].isoformat() if row[6] else None),
         # The thread this turn belongs to. Absent until now, which is why a
         # shared answer was a dead end: the page could render it and had no way

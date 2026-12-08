@@ -114,6 +114,7 @@ const STOCHASTIC_CAUSES: string[] = gate.stochastic_refusal_causes;
 const CAUSE_LABELS: Record<string, string> = {
   all_sentences_uncited: "模型漏标引用，整句被删",
   model_declined: "模型自己判定证据不足",
+  missing_followup_entity_evidence: "检索范围内缺少目标实体的原文",
   all_citations_unsupported: "支持度校验移除了全部引用",
   invariant_violation: "引用校验未通过",
   credential_policy: "触发凭据输出保护",

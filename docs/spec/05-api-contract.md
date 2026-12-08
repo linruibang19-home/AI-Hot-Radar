@@ -116,6 +116,9 @@ event: error      data: {problem}
 手工提交的 `timeFrom` 和 `timeTo` 包含两天各自的整日。
 引用分别返回源站的 `publishedAt` 和本站首次收录的 `observedAt`。源站日期未知时，按收录时间检索并标明收录日期。
 
+多实体追问需要确认对象时，返回 `kind: "clarification"`、空引用和澄清文字。
+该轮可以保存已解析的时间范围供下一轮沿用，在用户确认对象前不执行检索。
+
 ## 5. 管理 API
 
 所有 `/admin/**` 需要 RBAC + CSRF/同源保护：

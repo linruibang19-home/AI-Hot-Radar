@@ -30,12 +30,14 @@ answered without context is a worse answer; a follow-up that errors is no answer
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from ahr.processing.llm import LlmClient, LlmUnavailableError
 from ahr.rag.cache import client as cache_client
 from ahr.rag.cache import get_transcript, put_transcript
+from ahr.rag.retrieval import EntityMention, entity_mentions
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,62 @@ class Turn:
     # announced, instead of silently widening to the whole corpus under a
     # heading that still says 08-22 至 08-29.
     window: tuple[str, str] | None = None
+
+
+_ORDINAL = re.compile(r"前者|后者|第[一二12][个款家项]")
+_SINGULAR = re.compile(r"(?<!其)它(?!们|俩)|[这那](?:个(?!月|星期|礼拜|季度)|[款家项种])(?!些)")
+_ELLIPTIC_TIME = re.compile(r"^那(?:上|下|本|这|最近|过去|今|昨)")
+_COLLECTIVE = re.compile(r"它们|它俩|两者|二者|双方|两款|两家")
+
+
+@dataclass(frozen=True)
+class EntityFollowup:
+    question: str
+    entity: EntityMention | None = None
+    choices: tuple[str, ...] = ()
+
+
+def resolve_entity_followup(
+    connection: Any, question: str, turns: list[Turn]
+) -> EntityFollowup | None:
+    """Handle explicit choices and ambiguous singular references in a multi-entity turn."""
+    for anchor in reversed(turns):
+        candidates = entity_mentions(connection, anchor.question)
+        if candidates:
+            break
+    else:
+        return None
+    if len(candidates) < 2:
+        return None
+
+    named = entity_mentions(connection, question)
+    if named:
+        if len(named) != 1 or named[0] not in candidates:
+            return None
+        entity = named[0]
+        previous = turns[-1].question
+        if anchor is not turns[-1] and question.strip(" ？?。").lower() == entity.name.lower():
+            if _SINGULAR.search(previous):
+                question = _SINGULAR.sub(lambda _: entity.name, previous)
+            elif _ELLIPTIC_TIME.search(previous):
+                question = f"{entity.name} {previous[1:]}"
+        return EntityFollowup(question, entity=entity)
+
+    ordinals = _ORDINAL.findall(question)
+    if ordinals:
+        positions = {0 if word == "前者" or word[1] in "一1" else 1 for word in ordinals}
+        if len(positions) > 1:
+            return None
+        if len(candidates) == 2 or not {"前者", "后者"}.intersection(ordinals):
+            entity = candidates[next(iter(positions))]
+            return EntityFollowup(_ORDINAL.sub(lambda _: entity.name, question), entity=entity)
+
+    if ordinals or (
+        not _COLLECTIVE.search(question)
+        and (_SINGULAR.search(question) or _ELLIPTIC_TIME.search(question))
+    ):
+        return EntityFollowup(question, choices=tuple(mention.name for mention in candidates))
+    return None
 
 
 def load_turns(connection: Any, conversation_id: str, *, limit: int = MAX_TURNS) -> list[Turn]:

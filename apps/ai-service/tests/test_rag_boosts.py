@@ -230,7 +230,7 @@ def test_the_longest_entity_match_wins() -> None:
 
     from ahr.rag import retrieval
 
-    source = inspect.getsource(retrieval.resolve_query_entities)
+    source = inspect.getsource(retrieval.entity_mentions)
     assert "name.lower() in other" in source
 
 
