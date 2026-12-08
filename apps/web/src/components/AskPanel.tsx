@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
 import { dayKey, formatDate } from "@/lib/datetime";
@@ -288,10 +288,17 @@ interface StageEvent {
 }
 
 type AskWindow = { from: string; to: string };
+type AskRequest = { question: string; window?: AskWindow };
 type AskError = {
   message: string;
-  retry?: { question: string; window?: AskWindow };
+  retry?: AskRequest;
+  stopped?: boolean;
 };
+
+function windowLabel(window?: AskWindow) {
+  if (!window) return "自动";
+  return window.from === window.to ? window.from : `${window.from} 至 ${window.to}`;
+}
 
 /**
  * Render `[1]` inside the answer as a control that reaches its source.
@@ -306,7 +313,7 @@ type AskError = {
 function renderWithCitations(
   line: string,
   citations: Citation[],
-  onFocus: (n: number) => void,
+  onFocus: (n: number, marker: HTMLButtonElement) => void,
   active: number | null,
   /** Scopes the marker ids to this turn, and lets the source list find the
       sentence that used it. Absent on the streamed draft, which has no
@@ -352,7 +359,7 @@ function renderWithCitations(
           type="button"
           id={turnKey && first ? `mark-${turnKey}-${number}` : undefined}
           className={`cite-ref${active === number ? " is-active" : ""}`}
-          onClick={() => onFocus(number)}
+          onClick={(event) => onFocus(number, event.currentTarget)}
           aria-label={`查看来源 ${number}：${citation.title}`}
         >
           {number}
@@ -393,7 +400,7 @@ function renderWithCitations(
 function renderAnswerBody(
   markdown: string,
   citations: Citation[],
-  onFocus: (n: number) => void,
+  onFocus: (n: number, marker: HTMLButtonElement) => void,
   active: number | null,
   turnKey?: string,
 ) {
@@ -475,9 +482,26 @@ function ChatTurn({
   children?: React.ReactNode;
 }) {
   const [activeCite, setActiveCite] = useState<number | null>(null);
+  const [previewCite, setPreviewCite] = useState<Citation | null>(null);
+  const previewRef = useRef<HTMLDialogElement>(null);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const previewTitle = useId();
   const key = turn.queryId ?? `t${index}`;
 
-  const focusCitation = (number: number) => {
+  useEffect(() => {
+    const dialog = previewRef.current;
+    if (previewCite && dialog && !dialog.open) dialog.showModal();
+  }, [previewCite]);
+
+  const focusCitation = (number: number, marker: HTMLButtonElement) => {
+    if (window.matchMedia("(max-width: 720px), (hover: none)").matches) {
+      const citation = turn.citations.find((row) => row.number === number);
+      if (citation) {
+        previewTrigger.current = marker;
+        setPreviewCite(citation);
+      }
+      return;
+    }
     setActiveCite(number);
     // The source list is folded by default, and scrolling to an entry inside a
     // closed <details> does nothing — so clicking [n] looked dead, and the
@@ -616,6 +640,34 @@ function ChatTurn({
             </ul>
           )}
 
+          {previewCite && (
+            <dialog
+              ref={previewRef}
+              className="ask-citation-preview"
+              aria-labelledby={previewTitle}
+              onClose={() => {
+                setPreviewCite(null);
+                previewTrigger.current?.focus({ preventScroll: true });
+              }}
+            >
+              <div className="ask-citation-preview-head">
+                <h3 id={previewTitle}>{previewCite.title}</h3>
+                <button type="button" onClick={() => previewRef.current?.close()}>
+                  关闭
+                </button>
+              </div>
+              <p className="ask-source-meta">
+                {previewCite.sourceName}{evidenceDate(previewCite)}
+              </p>
+              {previewCite.excerpt && (
+                <blockquote className="ask-source-excerpt">{previewCite.excerpt}</blockquote>
+              )}
+              <a className="ask-citation-original" href={previewCite.url} target="_blank" rel="noopener noreferrer">
+                阅读原文 ↗
+              </a>
+            </dialog>
+          )}
+
           {turn.citations.length > 0 && (
             <details className="ask-sources" id={`sources-${key}`}>
               <summary className="ask-sources-title">
@@ -745,7 +797,7 @@ function ChatTurn({
  * somewhere a reader can keep asking from rather than a dead end.
  */
 export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
-  const [question, setQuestion] = useState("");
+  const [draft, setDraft] = useState<AskRequest>({ question: "" });
   // The transcript, and the only thing that decides what is on screen. There is
   // deliberately no "current answer" variable: that one was what the next
   // question overwrote, and clearing it to show progress is what emptied the
@@ -753,18 +805,17 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const [turns, setTurns] = useState<AnswerPayload[]>(initial ? [initial] : []);
   // The question being answered right now, appended after the transcript rather
   // than replacing any of it.
-  const [pending, setPending] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState<AskRequest | null>(null);
+  const loading = pending !== null;
   const [error, setError] = useState<AskError | null>(null);
   const [stages, setStages] = useState<StageEvent[]>([]);
   // Text already checked by the server, shown while waiting for the final
   // answer and its citations. A disconnected turn leaves no partial answer.
   const [streamed, setStreamed] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  // The range the reader set, if they corrected the planner's. Held here rather
-  // than derived from the answer: it has to survive the re-ask that applies it,
-  // and the answer it produces reports the new range, not the old.
-  const [readerWindow, setReaderWindow] = useState<AskWindow | null>(null);
+  const [answerWindowDraft, setAnswerWindowDraft] = useState<AskWindow | null>(null);
+  const [rangeEditor, setRangeEditor] = useState<AskWindow | null>(null);
+  const rangeEditorId = useId();
   const [conversationId, setConversationId] = useState<string | null>(
     initial?.conversationId ?? null,
   );
@@ -837,10 +888,29 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [pending]);
 
+  function clearProgress() {
+    setPending(null);
+    setStreamed("");
+    setStages([]);
+  }
+
+  function retainRequest(request: AskRequest, notice: AskError) {
+    setError(notice);
+    setDraft((prior) => (prior.question ? prior : request));
+    inputRef.current?.focus({ preventScroll: true });
+  }
+
+  function stop() {
+    if (!pending) return;
+    conversationRequest.current?.abort();
+    conversationRequest.current = null;
+    clearProgress();
+    retainRequest(pending, { message: "已停止回答", retry: pending, stopped: true });
+  }
+
   function startFresh() {
     conversationRequest.current?.abort();
     conversationRequest.current = null;
-    setLoading(false);
     setConversationId(null);
     try {
       sessionStorage.removeItem("ahr:conversation");
@@ -848,13 +918,12 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       // Nothing to clean up if it was never stored.
     }
     setTurns([]);
-    setPending(null);
-    setStreamed("");
-    setStages([]);
+    clearProgress();
     setSuggestions([]);
     setError(null);
-    setReaderWindow(null);
-    setQuestion("");
+    setAnswerWindowDraft(null);
+    setRangeEditor(null);
+    setDraft({ question: "" });
     inputRef.current?.focus();
   }
 
@@ -873,7 +942,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       setTurns(restored);
       setConversationId(id);
       setSuggestions([]);
-      setReaderWindow(null);
+      setAnswerWindowDraft(null);
+      setRangeEditor(null);
+      setDraft((prior) => ({ question: prior.question }));
       setError(null);
       // The list has done its job. Leaving it open would keep a stack of other
       // conversations under the one just opened, which is the shape the reader
@@ -900,19 +971,18 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     const trimmed = text.trim();
     if (trimmed.length < 2 || loading) return;
 
+    const request = { question: text, window };
     const { signal } = beginRequest();
-    setLoading(true);
     setError(null);
-    setPending(trimmed);
-    setQuestion((draft) => (draft === text ? "" : draft));
+    setPending(request);
+    setDraft((prior) => (prior.question === text ? { ...prior, question: "" } : prior));
+    setRangeEditor(null);
     setSuggestions([]);
     setStages([]);
     setStreamed("");
 
     const fail = (message: string, canRetry = true) => {
-      setError({ message, retry: canRetry ? { question: text, window } : undefined });
-      setQuestion((draft) => draft || text);
-      inputRef.current?.focus();
+      retainRequest(request, { message, retry: canRetry ? request : undefined });
     };
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -1005,7 +1075,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             // Append. Nothing is replaced, which is the whole design: there is
             // no slot for the previous answer to be evicted from.
             setTurns((prior) => [...prior, landed]);
-            setReaderWindow(null);
+            setAnswerWindowDraft(null);
             return;
           } else if (event === "error") {
             fail(String(payload.error ?? "回答失败"));
@@ -1021,10 +1091,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
         reader.releaseLock();
       }
       if (!signal.aborted) {
-        setLoading(false);
-        setPending(null);
-        setStages([]);
-        setStreamed("");
+        clearProgress();
         loadThreads();
       }
     }
@@ -1033,8 +1100,10 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const empty = turns.length === 0 && !pending && !error;
   const retry = error?.retry;
   const latestCalendar = turns.at(-1)?.plan?.time_range?.calendar;
-  const dateFrom = readerWindow?.from ?? latestCalendar?.from ?? "";
-  const dateTo = readerWindow?.to ?? latestCalendar?.to ?? "";
+  const dateFrom = answerWindowDraft?.from ?? latestCalendar?.from ?? "";
+  const dateTo = answerWindowDraft?.to ?? latestCalendar?.to ?? "";
+  const retryDiffers = retry && (retry.question !== draft.question
+    || retry.window?.from !== draft.window?.from || retry.window?.to !== draft.window?.to);
   // Threads other than the open one. The open one is rendered in full above;
   // listing it again would offer the reader a link to where they already are.
   const otherThreads = threads.filter(
@@ -1077,18 +1146,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
 
         <div className="chat-log">
           {empty && (
-            /* Three lines and four buttons. What was here — a kicker, a lead
-               paragraph, three capability bullets, a label, four examples each
-               with its own explanatory subtitle, and a five-line notice below
-               the box — was nine pieces of copy explaining a text field. The
-               examples still demonstrate the same four behaviours; the
-               explanation of each moved to `title`, where it is available to
-               anyone curious and silent to everyone else. */
             <div className="chat-empty">
-              <h2 className="chat-empty-title">从一个具体问题开始</h2>
-              <p className="chat-empty-lead">
-                基于站内原始资讯回答，每条事实可回溯来源；证据不足会拒答。
-              </p>
+              <h2 className="chat-empty-title">示例问题</h2>
               <div className="ask-examples" role="group" aria-label="示例问题">
                 {EXAMPLES.map((example) => (
                   <button
@@ -1096,7 +1155,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                     type="button"
                     className="ask-example"
                     title={example.shows}
-                    onClick={() => void ask(example.question)}
+                    disabled={rangeEditor !== null}
+                    onClick={() => void ask(example.question, draft.window)}
                   >
                     {example.question}
                   </button>
@@ -1127,7 +1187,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                         type="date"
                         value={dateFrom}
                         onChange={(event) =>
-                          setReaderWindow({
+                          setAnswerWindowDraft({
                             from: event.target.value,
                             to: dateTo,
                           })
@@ -1140,7 +1200,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                         type="date"
                         value={dateTo}
                         onChange={(event) =>
-                          setReaderWindow({
+                          setAnswerWindowDraft({
                             from: dateFrom,
                             to: event.target.value,
                           })
@@ -1150,7 +1210,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                     <button
                       type="button"
                       className="ask-window-apply"
-                      disabled={loading || !readerWindow || !dateFrom || !dateTo || dateFrom > dateTo}
+                      disabled={loading || !answerWindowDraft || !dateFrom || !dateTo || dateFrom > dateTo}
                       onClick={() => void ask(turn.question ?? "", { from: dateFrom, to: dateTo })}
                     >
                       {latestCalendar?.wholeDays === false ? "按整日重问" : "用这个范围重问"}
@@ -1170,7 +1230,12 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 <span className="chat-avatar" aria-hidden="true">
                   你
                 </span>
-                <div className="chat-bubble">{pending}</div>
+                <div className="chat-bubble">
+                  {pending.question}
+                  {pending.window && (
+                    <span className="chat-time">检索时间 {windowLabel(pending.window)}</span>
+                  )}
+                </div>
               </div>
               <div className="chat-reply">
                 <span className="chat-avatar is-ai" aria-hidden="true">
@@ -1198,21 +1263,6 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             </article>
           )}
 
-          {error && (
-            <div className="ask-answer chat-error" role="alert">
-              <p className="filter-note">{error.message}</p>
-              {retry && (
-                <button
-                  type="button"
-                  className="ask-window-apply"
-                  onClick={() => void ask(retry.question, retry.window)}
-                >
-                  重试
-                </button>
-              )}
-            </div>
-          )}
-
           <div ref={bottom} />
         </div>
 
@@ -1231,7 +1281,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                   key={text}
                   type="button"
                   className="ask-followup"
-                  onClick={() => void ask(text)}
+                  disabled={rangeEditor !== null}
+                  onClick={() => void ask(text, draft.window)}
                 >
                   {text}
                 </button>
@@ -1239,37 +1290,145 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             </div>
           )}
 
+          {error && (
+            <div className="chat-recovery">
+              <div role={error.stopped ? "status" : "alert"}>
+                <strong>{error.message}</strong>
+                {retryDiffers && (
+                  <span className="chat-retry-context">
+                    {retry.question} · {windowLabel(retry.window)}
+                  </span>
+                )}
+              </div>
+              {retry && (
+                <button type="button" className="chat-secondary" onClick={() => void ask(retry.question, retry.window)}>
+                  重试
+                </button>
+              )}
+            </div>
+          )}
+
+          <button
+            className="chat-secondary ask-range-trigger"
+            type="button"
+            aria-expanded={rangeEditor !== null}
+            aria-controls={rangeEditorId}
+            disabled={loading}
+            onClick={() => {
+              if (rangeEditor) {
+                setRangeEditor(null);
+                return;
+              }
+              const today = dayKey(new Date().toISOString()) ?? "";
+              setRangeEditor(draft.window ?? {
+                from: latestCalendar?.from ?? today,
+                to: latestCalendar?.to ?? today,
+              });
+            }}
+          >
+            检索时间 <strong>{windowLabel(draft.window)}</strong>
+            <span className="ask-range-chevron" aria-hidden="true" />
+          </button>
+          <div id={rangeEditorId}>
+            {rangeEditor && (
+              <form
+                className="ask-range-editor"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!rangeEditor.from || !rangeEditor.to || rangeEditor.from > rangeEditor.to) return;
+                  setDraft((prior) => ({ ...prior, window: rangeEditor }));
+                  setRangeEditor(null);
+                  inputRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                <div className="ask-range-inputs">
+                  <label>
+                    开始日期
+                    <input
+                      type="date"
+                      value={rangeEditor.from}
+                      onChange={(event) => setRangeEditor({ ...rangeEditor, from: event.target.value })}
+                      required
+                    />
+                  </label>
+                  <label>
+                    结束日期
+                    <input
+                      type="date"
+                      value={rangeEditor.to}
+                      onChange={(event) => setRangeEditor({ ...rangeEditor, to: event.target.value })}
+                      required
+                    />
+                  </label>
+                </div>
+                <div className="ask-range-actions">
+                  <button
+                    type="button"
+                    className="chat-secondary"
+                    onClick={() => {
+                      setDraft((prior) => ({ question: prior.question }));
+                      setRangeEditor(null);
+                      inputRef.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    恢复自动
+                  </button>
+                  <button
+                    type="submit"
+                    className="button ask-range-apply"
+                    disabled={!rangeEditor.from || !rangeEditor.to || rangeEditor.from > rangeEditor.to}
+                  >
+                    应用日期
+                  </button>
+                </div>
+                {rangeEditor.from && rangeEditor.to && rangeEditor.from > rangeEditor.to && (
+                  <p className="ask-range-message">结束日期不能早于开始日期。</p>
+                )}
+              </form>
+            )}
+          </div>
+
           <form
             className="ask-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void ask(question, retry?.question === question ? retry.window : undefined);
+              if (!rangeEditor) void ask(draft.question, draft.window);
             }}
           >
             <input
               ref={inputRef}
               className="ask-input"
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
+              value={draft.question}
+              onChange={(event) => {
+                const question = event.target.value;
+                setDraft((prior) => ({ ...prior, question }));
+              }}
               placeholder={
                 conversationId
-                  ? "接着问，会带上上文（可以用「它」指代上一个话题）…"
-                  : "问一个关于最近 AI 动态的问题…"
+                  ? "接着问这个话题…"
+                  : "问一个关于 AI 动态的问题…"
               }
               maxLength={300}
               aria-label="问题"
             />
-            <button
-              className="button ask-submit"
-              type="submit"
-              disabled={loading}
-            >
-              {loading ? "检索中…" : "提问"}
-            </button>
+            {loading ? (
+              <button
+                key="stop"
+                className="button ask-stop"
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  stop();
+                }}
+              >
+                停止
+              </button>
+            ) : (
+              <button key="submit" className="button ask-submit" type="submit" disabled={rangeEditor !== null}>
+                提问
+              </button>
+            )}
           </form>
-
-          {/* 这里原本有一行状态说明。追问那句和输入框 placeholder 一字不差，
-              首轮那句和页面副标题重复 —— 同一句话在同屏说两遍。 */}
         </div>
       </div>
 

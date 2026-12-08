@@ -47,14 +47,23 @@ declare global {
   }
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ context, page }) => {
   page.on("pageerror", (error) => console.error(error.message));
-  await page.route("**/*", (route) =>
-    route.request().url() === "http://ask.test/"
-      ? route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' })
-      : route.abort(),
-  );
+  await context.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url === "http://ask.test/") {
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>',
+      });
+    }
+    if (url === "https://example.com/second-source") {
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>原文页面</h1>" });
+    }
+    return route.abort();
+  });
   await page.goto("http://ask.test/");
+  await page.addStyleTag({ path: resolve(__dirname, "../../src/app/globals.css") });
   await page.evaluate(() => {
     window.asks = [];
     window.fetch = async (input, init) => {
@@ -80,7 +89,6 @@ test.beforeEach(async ({ page }) => {
         }),
       );
     };
-    HTMLElement.prototype.scrollIntoView = () => {};
   });
   await page.addScriptTag({ content: bundle });
 });
@@ -167,7 +175,7 @@ test("cancels an old request without letting it modify the new conversation", as
     stream.close();
   }, answer("被取消的问题", "old-thread"));
   await expect(page.locator(".is-pending")).toContainText("新对话的问题");
-  await expect(submit).toBeDisabled();
+  await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
   await expect(page.locator(".ask-body")).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("ahr:conversation"))).toBeNull();
 
@@ -180,19 +188,135 @@ test("cancels an old request without letting it modify the new conversation", as
   expect(await page.evaluate(() => sessionStorage.getItem("ahr:conversation"))).toBe("new-thread");
 });
 
+for (const { name, viewport, narrow } of [
+  { name: "桌面", viewport: { width: 1366, height: 900 }, narrow: false },
+  { name: "窄屏", viewport: { width: 390, height: 844 }, narrow: true },
+]) {
+  test(`${name}可先选日期、停止与断流重试，并打开对应原文`, async ({ page }, info) => {
+    await page.setViewportSize(viewport);
+    const question = "这几天有什么可核对的更新？";
+    const input = page.getByRole("textbox", { name: "问题" });
+    const trigger = page.getByRole("button", { name: /^检索时间/ });
+    const submit = page.getByRole("button", { name: "提问", exact: true });
+    await expect(trigger).toHaveText("检索时间 自动");
+    await input.fill(question);
+    await trigger.click();
+    const from = page.getByLabel("开始日期");
+    const to = page.getByLabel("结束日期");
+    const apply = page.getByRole("button", { name: "应用日期" });
+    await from.fill("2026-12-03");
+    await to.fill("2026-12-02");
+    await expect(apply).toBeDisabled();
+    await expect(page.getByText("结束日期不能早于开始日期。")).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await to.fill("2026-12-05");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+    await page.screenshot({ path: info.outputPath("date-selection.png") });
+    await apply.click();
+    await expect(trigger).toHaveText("检索时间 2026-12-03 至 2026-12-05");
+
+    await submit.click();
+    const expected = { question, timeFrom: "2026-12-03", timeTo: "2026-12-05" };
+    expect(await page.evaluate(() => window.asks[0].body)).toEqual(expected);
+    await page.getByRole("button", { name: "停止", exact: true }).click();
+    expect(await page.evaluate(() => window.asks[0].signal?.aborted)).toBe(true);
+    await expect(page.getByRole("status")).toHaveText("已停止回答");
+    expect(await page.evaluate(() => window.asks.length)).toBe(1);
+    await expect(input).toHaveValue(question);
+    await expect(trigger).toHaveText("检索时间 2026-12-03 至 2026-12-05");
+
+    const retry = page.getByRole("button", { name: "重试", exact: true });
+    await retry.click();
+    await page.evaluate((data) => {
+      window.asks[0].stream.enqueue(Uint8Array.from(data));
+      window.asks[0].stream.close();
+      window.asks[1].stream.close();
+    }, answer(question, "stopped-late"));
+    await expect(page.getByRole("alert")).toHaveText("回答中断");
+    await expect(input).toHaveValue(question);
+    await expect(trigger).toHaveText("检索时间 2026-12-03 至 2026-12-05");
+    await expect(page.locator(".ask-body")).toHaveCount(0);
+    await retry.click();
+    expect(await page.evaluate(() => window.asks.map((request) => request.body))).toEqual([
+      expected, expected, expected,
+    ]);
+
+    const citations = [1, 2].map((number) => ({
+      number,
+      itemId: `source-${number}`,
+      title: `官方公告 ${number}`,
+      sourceName: "测试信源",
+      observedAt: "2026-12-05T10:30:00+08:00",
+      url: number === 2 ? "https://example.com/second-source" : "https://example.com/first-source",
+      sourceTier: "primary",
+      excerpt: `这是第 ${number} 条引用对应的原文段落。`,
+    }));
+    await page.evaluate((data) => {
+      window.asks[2].stream.enqueue(Uint8Array.from(data));
+      window.asks[2].stream.close();
+    }, answer(question, "verified-answer", { answerMarkdown: "第一项更新 [1]，第二项更新 [2]。", citations }));
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const second = page.getByRole("button", { name: /^查看来源 2/ });
+    await second.click();
+    const evidence = narrow ? page.getByRole("dialog", { name: "官方公告 2" }) : page.locator(".ask-source.is-active");
+    await expect(evidence).toContainText("这是第 2 条引用对应的原文段落。");
+    await expect(evidence).not.toContainText("这是第 1 条引用");
+    await expect(evidence).toContainText("收录 2026-12-05");
+    if (narrow) {
+      await expect(page.locator(".ask-sources")).not.toHaveAttribute("open", "");
+      const bounds = await evidence.boundingBox();
+      expect(bounds && Math.round(bounds.y + bounds.height)).toBe(viewport.height);
+    }
+    await page.screenshot({ path: info.outputPath("selected-citation.png") });
+    const original = evidence.getByRole("link", { name: /阅读原文/ });
+    await expect(original).toHaveAttribute("href", citations[1].url);
+    const [popup] = await Promise.all([page.context().waitForEvent("page"), original.click()]);
+    await expect(popup.getByRole("heading", { name: "原文页面" })).toBeVisible();
+    await popup.close();
+    if (narrow) {
+      await page.keyboard.press("Escape");
+      await expect(evidence).toHaveCount(0);
+      await expect(second).toBeFocused();
+    }
+
+    await trigger.click();
+    await expect(from).toHaveValue("2026-12-03");
+    await expect(to).toHaveValue("2026-12-05");
+    await page.getByRole("button", { name: "恢复自动" }).click();
+    await input.fill("继续问一个问题");
+    await submit.click();
+    expect(await page.evaluate(() => window.asks[3].body)).toEqual({
+      question: "继续问一个问题", conversationId: "verified-answer",
+    });
+  });
+}
+
 test("a read error leaves a newer draft intact and offers a retry of the failed question", async ({
   page,
 }) => {
   const input = page.getByRole("textbox", { name: "问题" });
+  const range = page.getByRole("button", { name: /^检索时间/ });
+  const selectDay = async (day: string) => {
+    await range.click();
+    await page.getByLabel("开始日期").fill(day);
+    await page.getByLabel("结束日期").fill(day);
+    await page.getByRole("button", { name: "应用日期" }).click();
+  };
+  await selectDay("2026-12-08");
   await input.fill("先提交的原问题");
   await page.locator(".ask-submit").click();
   await input.fill("正在编辑的新问题");
   await page.evaluate(() => window.asks[0].stream.error(new Error("disconnected")));
   await expect(page.getByRole("alert")).toContainText("网络错误");
   await expect(input).toHaveValue("正在编辑的新问题");
+  await selectDay("2026-12-09");
+  await expect(page.getByRole("alert")).toContainText("先提交的原问题 · 2026-12-08");
   await page.getByRole("button", { name: "重试", exact: true }).click();
-  expect(await page.evaluate(() => window.asks[1].body.question)).toBe("先提交的原问题");
+  expect(await page.evaluate(() => window.asks[1].body)).toEqual({
+    question: "先提交的原问题", timeFrom: "2026-12-08", timeTo: "2026-12-08",
+  });
   await expect(input).toHaveValue("正在编辑的新问题");
+  await expect(range).toHaveText("检索时间 2026-12-09");
 });
 
 test("late follow-up suggestions stay out of the fresh conversation", async ({ page }) => {
