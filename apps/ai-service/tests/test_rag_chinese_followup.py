@@ -92,6 +92,7 @@ def replay(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
                     row.url,
                     None,
                     1,
+                    row.published_at,
                 )
                 for row in rows
             ]

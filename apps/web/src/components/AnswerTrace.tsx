@@ -248,8 +248,10 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
     </a>
   ) : null;
 
-  if (!rows.length && !totalMs) {
-    // No funnel to show, but the answer is still addressable.
+  const range = turn.plan?.time_range;
+  const calendar = range?.calendar;
+  if (!rows.length && !totalMs && !calendar) {
+    // No retrieval details to show, but the answer is still addressable.
     return permalink;
   }
 
@@ -382,11 +384,12 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
                 <dd>{queryTypeLabel(turn.plan.query_type)}</dd>
               </>
             )}
-            <dt>时间窗</dt>
+            <dt>{range && turn.plan?.freshness_required === false ? "时间参考" : "时间窗"}</dt>
             <dd>
-              {turn.plan?.time_range?.from && turn.plan?.time_range?.to
-                ? `${turn.plan.time_range.from.slice(0, 10)} – ${turn.plan.time_range.to.slice(0, 10)}`
-                : "全部时间"}
+              {range ? calendar?.text ?? "时间范围未知" : turn.plan ? "全部时间" : "时间范围未知"}
+              {calendar && (
+                <span className="funnel-hint">按发布时间，缺失时按收录时间</span>
+              )}
             </dd>
             {channels.length > 0 && (
               <>
@@ -456,10 +459,8 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
             ) : null}
             {turn.askedAt && (
               <>
-                <dt>检索截至</dt>
-                <dd>
-                  {formatDateTime(turn.askedAt)}（只依据此刻前已入库的内容）
-                </dd>
+                <dt>{turn.plan?.asked_at ? "提问时间" : "记录时间"}</dt>
+                <dd>{formatDateTime(turn.askedAt)}</dd>
               </>
             )}
             {metrics.degraded && metrics.degraded.length > 0 && (

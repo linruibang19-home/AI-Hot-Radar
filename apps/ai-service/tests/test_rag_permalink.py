@@ -17,6 +17,7 @@ import uuid
 from datetime import UTC, datetime
 
 from ahr.rag import api
+from ahr.rag.planner import plan
 from ahr.rag.service import (
     _CONVERSATION_SELECT,
     _as_conversation,
@@ -116,6 +117,20 @@ def test_the_shape_is_what_the_client_already_renders() -> None:
     # The thread this turn belongs to. Without it a shared answer was a dead
     # end: the page could render it and had nothing to keep asking from.
     assert conversation["conversationId"] == ROW[8]
+
+
+def test_a_saved_answer_derives_calendar_dates_and_keeps_source_dates_separate() -> None:
+    earlier = plan("上个月发布了什么", asked_at=datetime(2026, 12, 8, tzinfo=UTC)).as_dict()
+    earlier["time_range"].pop("calendar")  # persisted before the date display existed
+    row = (*ROW[:4], earlier, *ROW[5:9], [{"publishedAt": None, "observedAt": "2026-11-30"}])
+    answer = load_conversation(_Connection([row]), ROW[0])
+    assert answer is not None
+    assert answer["plan"]["time_range"]["calendar"]["to"] == "2026-11-30"
+    assert answer["plan"]["time_range"]["to"] == "2026-12-01T00:00:00+08:00"
+    assert answer["askedAt"] == "2026-12-08T00:00:00+00:00"
+    assert answer["citations"][0] == {"publishedAt": None, "observedAt": "2026-11-30"}
+    assert "'publishedAt', ci.published_at" in _CONVERSATION_SELECT
+    assert "'observedAt', ci.observed_at" in _CONVERSATION_SELECT
 
 
 def test_a_rewritten_follow_up_is_derived_rather_than_stored() -> None:

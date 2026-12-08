@@ -711,6 +711,15 @@ class _CacheState:
         }
 
 
+def _citation_timestamp(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _replay(payload: dict[str, Any], *, outcome: str, similarity: float | None) -> Answer:
     """Rebuild an `Answer` from a cached payload.
 
@@ -731,7 +740,8 @@ def _replay(payload: dict[str, Any], *, outcome: str, similarity: float | None) 
             title=str(row.get("title") or ""),
             source_name=str(row.get("sourceName") or ""),
             canonical_url=str(row.get("url") or ""),
-            published_at=None,
+            published_at=_citation_timestamp(row.get("publishedAt")),
+            observed_at=_citation_timestamp(row.get("observedAt")),
             source_tier=str(row.get("sourceTier") or "secondary"),
             story_slug=row.get("storySlug"),
             independent_sources=int(row.get("independentSources") or 1),
@@ -802,7 +812,7 @@ async def _from_cache(
     )
     # Both cache paths share the same scope. Semantic similarity between
     # questions cannot make two different time intervals interchangeable.
-    fingerprint = f"{corpus}|time-v1:{scope}"
+    fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|time-v1:{scope}"
     key = answer_key(
         question,
         fingerprint=fingerprint,
@@ -1033,6 +1043,7 @@ async def answer_question(
             # in it. The saving the cache exists for is the three provider round
             # trips, not the row that records what was asked.
             cached.question = asked
+            cached.asked_at = moment
             cached.rewritten_question = rewritten
             cached.conversation_id = conversation_id
             # The plan travels with the cached answer and carries the question
@@ -1041,7 +1052,7 @@ async def answer_question(
             # next rewrite's transcript, so leaving it would thread a sentence
             # this reader never wrote into their own conversation.
             if cached.plan is not None:
-                cached.plan = replace(cached.plan, question=question)
+                cached.plan = replace(cached.plan, question=question, asked_at=moment)
             if persist:
                 # The answer being replayed keeps its own permalink reachable:
                 # that row owns the retrieval trace, and this turn has none of
@@ -1167,6 +1178,7 @@ async def answer_question(
                 refusal_reason="生成服务不可用",
                 plan=retrieval_plan,
                 metrics=metrics,
+                asked_at=moment,
             )
 
         metrics["stages_ms"]["generate"] = int((time.monotonic() - step) * 1000)
@@ -1504,6 +1516,7 @@ async def answer_question(
             plan=retrieval_plan,
             model=usage.model.name if usage.model else llm.model_name,
             metrics=metrics,
+            asked_at=moment,
             considered=[] if credential_blocked else summarise_considered(evidence),
         )
         if persist:
@@ -1562,7 +1575,8 @@ _CONVERSATION_SELECT = f"""
                        'title', COALESCE(ci.zh_title, ci.title),
                        'sourceName', s.name,
                        'url', ci.canonical_url,
-                       'publishedAt', COALESCE(ci.published_at, ci.observed_at),
+                       'publishedAt', ci.published_at,
+                       'observedAt', ci.observed_at,
                        'sourceTier', s.source_tier,
                        'storySlug', st.slug,
                        'independentSources', COALESCE(st.independent_source_count, 1),
@@ -1588,6 +1602,13 @@ _CONVERSATION_SELECT = f"""
 
 def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     plan = row[4] or {}
+    if plan.get("time_range"):
+        saved_plan = plan_from_dict(plan)
+        if saved_plan and saved_plan.time_range:
+            plan = {
+                **plan,
+                "time_range": {**plan["time_range"], "calendar": saved_plan.time_range.calendar()},
+            }
     # What retrieval actually searched for. Equal to the typed question unless a
     # follow-up was rewritten, which makes the comparison the whole derivation —
     # no column is needed, because `retrieval_plan.question` has been recording
@@ -1605,7 +1626,7 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         "limitations": row[7] or [],
         "plan": plan,
         "metrics": row[5] or {},
-        "askedAt": row[6].isoformat() if row[6] else None,
+        "askedAt": plan.get("asked_at") or (row[6].isoformat() if row[6] else None),
         # The thread this turn belongs to. Absent until now, which is why a
         # shared answer was a dead end: the page could render it and had no way
         # to let the reader keep asking from there.

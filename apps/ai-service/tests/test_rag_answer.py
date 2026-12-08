@@ -9,10 +9,14 @@ be rendered as a source.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
+
+import pytest
 
 from ahr.rag.answer import (
     NUMERIC_AUDIT_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
+    Answer,
     Citation,
     Evidence,
     bind_citations,
@@ -21,11 +25,15 @@ from ahr.rag.answer import (
     check_invariants,
     drop_uncited_sentences,
     has_unsafe_percentage_currency_mix,
+    load_evidence,
     needs_numeric_relation_audit,
     parse_model_output,
     parse_numeric_audit_output,
+    summarise_considered,
 )
+from ahr.rag.api import AskRequest
 from ahr.rag.planner import plan
+from ahr.rag.service import _replay
 
 
 def _evidence(count: int = 3) -> list[Evidence]:
@@ -512,6 +520,92 @@ def test_prompt_states_the_resolved_time_window() -> None:
     prompt = build_user_prompt("最近有什么新闻", _evidence(1), retrieval_plan)
     assert "检索时间范围" in prompt
     assert "[E1]" in prompt
+
+
+@pytest.mark.parametrize(
+    ("question", "override", "start_day", "last_day", "text"),
+    [
+        ("上周有什么新闻", None, "2026-11-30", "2026-12-06", "2026-11-30 至 2026-12-06"),
+        ("上个月有什么新闻", None, "2026-11-01", "2026-11-30", "2026-11-01 至 2026-11-30"),
+        (
+            "有什么新闻",
+            ("2026-12-05", "2026-12-05"),
+            "2026-12-05",
+            "2026-12-05",
+            "2026-12-05",
+        ),
+        (
+            "最近一天有什么新闻",
+            None,
+            "2026-12-07",
+            "2026-12-08",
+            "2026-12-07 10:05 至 2026-12-08 10:05（截止时刻不含）",
+        ),
+    ],
+)
+def test_user_prompt_uses_the_same_dates_as_the_picker(
+    question: str, override: tuple[str, str] | None, start_day: str, last_day: str, text: str
+) -> None:
+    request = AskRequest.model_validate(
+        {"question": question, "timeFrom": override[0], "timeTo": override[1]}
+        if override
+        else {"question": question}
+    )
+    retrieval_plan = plan(
+        request.question,
+        asked_at=datetime(2026, 12, 8, 2, 5, tzinfo=UTC),
+        window_override=request.window(),
+    )
+    assert retrieval_plan.time_range is not None
+    window = retrieval_plan.time_range.as_dict()
+    assert window["calendar"] == {
+        "from": start_day,
+        "to": last_day,
+        "text": text,
+        "wholeDays": "截止" not in text,
+    }
+    assert f"：{text}。" in build_user_prompt(question, [], retrieval_plan)
+    if override:
+        assert window["to"] == "2026-12-06T00:00:00+08:00"
+
+
+def test_evidence_dates_stay_distinct_through_citation_and_cache_replay() -> None:
+    observed = datetime(2026, 12, 6, 17, 30, tzinfo=UTC)
+    database = MagicMock()
+    cursor = database.cursor.return_value.__enter__.return_value
+    cursor.fetchall.return_value = [
+        (
+            "chunk",
+            "item",
+            "原文",
+            "标题",
+            "来源",
+            "primary",
+            None,
+            "https://example.com",
+            None,
+            1,
+            observed,
+        )
+    ]
+    evidence = load_evidence(database, ["chunk"])
+    sql = cursor.execute.call_args.args[0]
+    assert "ci.published_at" in sql and "ci.observed_at" in sql
+    assert "COALESCE(ci.published_at, ci.observed_at)" not in sql
+    prompt = build_user_prompt("有哪些动态？", evidence, plan("有哪些动态？"))
+    assert '"published_at": null, "observed_at": "2026-12-07"' in prompt
+
+    markdown, citations, _, _ = bind_citations("引用原文 [E1]。", [], evidence)
+    payload = Answer(
+        "有哪些动态？", markdown, citations, considered=summarise_considered(evidence)
+    ).as_dict()
+    for entry in (payload["citations"][0], payload["considered"][0]):
+        assert entry["publishedAt"] is None
+        assert entry["observedAt"] == observed.isoformat()
+
+    replayed = _replay(payload, outcome="exact", similarity=None).as_dict()
+    assert replayed["citations"] == payload["citations"]
+    assert replayed["considered"] == payload["considered"]
 
 
 def test_prompt_omits_the_window_for_a_timeless_question() -> None:

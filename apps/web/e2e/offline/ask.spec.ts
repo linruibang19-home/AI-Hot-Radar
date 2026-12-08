@@ -35,7 +35,7 @@ test.beforeAll(async () => {
 });
 
 type RecordedAsk = {
-  body: { question: string; conversationId?: string };
+  body: { question: string; conversationId?: string; timeFrom?: string; timeTo?: string };
   signal: AbortSignal | undefined;
   stream: ReadableStreamDefaultController<Uint8Array>;
 };
@@ -89,7 +89,7 @@ function frame(event: string, payload: object): number[] {
   return [...new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)];
 }
 
-function answer(question: string, id: string) {
+function answer(question: string, id: string, fields: object = {}) {
   return frame("answer", {
     question,
     conversationId: id,
@@ -99,6 +99,7 @@ function answer(question: string, id: string) {
     limitations: [],
     citations: [],
     considered: [],
+    ...fields,
   });
 }
 
@@ -207,3 +208,91 @@ test("late follow-up suggestions stay out of the fresh conversation", async ({ p
   await page.evaluate(() => window.resolveSuggestions(["迟到的追问建议"]));
   await expect(page.getByRole("button", { name: "迟到的追问建议" })).toHaveCount(0);
 });
+
+const timeCases = [
+  {
+    name: "跨周",
+    from: "2026-11-30T00:00:00+08:00",
+    to: "2026-12-07T00:00:00+08:00",
+    calendar: {
+      from: "2026-11-30", to: "2026-12-06", text: "2026-11-30 至 2026-12-06", wholeDays: true,
+    },
+  },
+  {
+    name: "跨月",
+    from: "2026-11-01T00:00:00+08:00",
+    to: "2026-12-01T00:00:00+08:00",
+    calendar: {
+      from: "2026-11-01", to: "2026-11-30", text: "2026-11-01 至 2026-11-30", wholeDays: true,
+    },
+  },
+  {
+    name: "滚动窗口",
+    from: "2026-12-07T10:05:00+08:00",
+    to: "2026-12-08T10:05:00+08:00",
+    calendar: {
+      from: "2026-12-07", to: "2026-12-08",
+      text: "2026-12-07 10:05 至 2026-12-08 10:05（截止时刻不含）", wholeDays: false,
+    },
+  },
+];
+
+for (const { name, from, to, calendar } of timeCases) {
+  test(`${name}使用同一组检索日期，并按含首末日的日期重新提问`, async ({ page }) => {
+    await page.getByRole("textbox", { name: "问题" }).fill("有哪些近期更新？");
+    await page.locator(".ask-submit").click();
+    await page.evaluate((data) => {
+      const { stream } = window.asks[0];
+      stream.enqueue(Uint8Array.from(data));
+      stream.close();
+    }, answer("有哪些近期更新？", "date-check", {
+      plan: {
+        query_type: "recent_updates",
+        freshness_required: true,
+        time_range: { from, to, calendar },
+      },
+      metrics: { fused: 2 },
+      citations: [
+        {
+          number: 1, itemId: "dated", title: "有发布时间的原文", sourceName: "测试信源",
+          publishedAt: `${calendar.from}T10:05:00+08:00`,
+          observedAt: `${calendar.to}T00:30:00+08:00`,
+          url: "https://example.com/published", sourceTier: "primary",
+        },
+        {
+          number: 2, itemId: "undated", title: "缺少发布时间的原文", sourceName: "测试信源",
+          publishedAt: null, observedAt: new Date(`${calendar.to}T00:30:00+08:00`).toISOString(),
+          url: "https://example.com/observed", sourceTier: "primary",
+        },
+      ],
+    }));
+
+    await expect(page.locator(".ask-plan-range")).toHaveText(calendar.text);
+    await page.locator(".funnel summary.funnel-line").click();
+    const trace = page.locator(".funnel-facts dd").filter({ hasText: calendar.text });
+    await expect(trace).toBeVisible();
+    await expect(trace).toContainText("按发布时间，缺失时按收录时间");
+    await page.locator(".ask-sources summary").click();
+    const sourceDates = page.locator(".ask-source .ask-source-meta");
+    await expect(sourceDates.nth(0)).toContainText(`发布 ${calendar.from}`);
+    await expect(sourceDates.nth(1)).toContainText(`收录 ${calendar.to}`);
+    await expect(sourceDates.nth(1)).not.toContainText("发布");
+
+    await page.getByText("改时间范围", { exact: true }).click();
+    const start = page.getByLabel("从", { exact: true });
+    const end = page.getByLabel("到", { exact: true });
+    const apply = page.getByRole("button", {
+      name: calendar.wholeDays ? "用这个范围重问" : "按整日重问",
+    });
+    await expect(start).toHaveValue(calendar.from);
+    await expect(end).toHaveValue(calendar.to);
+    await expect(apply).toBeDisabled();
+    await start.fill("2026-12-09");
+    await expect(apply).toBeDisabled();
+    await start.fill(calendar.to);
+    await apply.click();
+    expect(await page.evaluate(() => window.asks[1].body)).toMatchObject({
+      question: "有哪些近期更新？", timeFrom: calendar.to, timeTo: calendar.to,
+    });
+  });
+}
