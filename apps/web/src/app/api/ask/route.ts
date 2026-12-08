@@ -183,7 +183,7 @@ export async function POST(request: Request) {
         ...(conversationId ? { conversationId } : {}),
         ...(timeFrom && timeTo ? { timeFrom, timeTo } : {}),
       }),
-      signal: controller.signal,
+      signal: AbortSignal.any([request.signal, controller.signal]),
       cache: "no-store",
     });
 
@@ -222,7 +222,7 @@ export async function POST(request: Request) {
       headers: { "cache-control": "no-store" },
     });
   } catch (error) {
-    console.error(`ai-service ask unreachable:`, error);
+    if (!request.signal.aborted) console.error(`ai-service ask unreachable:`, error);
     return NextResponse.json({ error: "回答超时，请稍后重试" }, { status: 504 });
   } finally {
     // The stream is piped, not awaited, so this only bounds establishing it.

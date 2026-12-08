@@ -274,6 +274,12 @@ interface StageEvent {
   started?: boolean;
 }
 
+type AskWindow = { from: string; to: string };
+type AskError = {
+  message: string;
+  retry?: { question: string; window?: AskWindow };
+};
+
 /**
  * Render `[1]` inside the answer as a control that reaches its source.
  *
@@ -734,21 +740,16 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // than replacing any of it.
   const [pending, setPending] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AskError | null>(null);
   const [stages, setStages] = useState<StageEvent[]>([]);
-  // The answer as it is written. Everything here has already been resolved
-  // server-side — invented citation numbers are gone and the real ones carry
-  // their final number — and nothing arrives until the answer is guaranteed not
-  // to become a refusal, so none of it is ever taken back.
+  // Text already checked by the server, shown while waiting for the final
+  // answer and its citations. A disconnected turn leaves no partial answer.
   const [streamed, setStreamed] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   // The range the reader set, if they corrected the planner's. Held here rather
   // than derived from the answer: it has to survive the re-ask that applies it,
   // and the answer it produces reports the new range, not the old.
-  const [readerWindow, setReaderWindow] = useState<{
-    from: string;
-    to: string;
-  } | null>(null);
+  const [readerWindow, setReaderWindow] = useState<AskWindow | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(
     initial?.conversationId ?? null,
   );
@@ -764,6 +765,16 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const bottom = useRef<HTMLDivElement | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const conversationRequest = useRef<AbortController | null>(null);
+
+  const beginRequest = useCallback(() => {
+    conversationRequest.current?.abort();
+    const controller = new AbortController();
+    conversationRequest.current = controller;
+    return controller;
+  }, []);
+
+  useEffect(() => () => conversationRequest.current?.abort(), []);
 
   const loadThreads = useCallback(() => {
     fetch("/api/ask?threads=1")
@@ -786,20 +797,20 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     }
     if (!stored || initial) return;
 
-    let cancelled = false;
-    fetch(`/api/ask?conversation=${encodeURIComponent(stored)}`)
+    const controller = beginRequest();
+    fetch(`/api/ask?conversation=${encodeURIComponent(stored)}`, {
+      signal: controller.signal,
+    })
       .then((response) => response.json())
       .then((data) => {
         const restored: AnswerPayload[] = data.turns ?? [];
-        if (cancelled || restored.length === 0) return;
+        if (controller.signal.aborted || restored.length === 0) return;
         setTurns(restored);
         setConversationId(stored);
       })
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [initial]);
+    return () => controller.abort();
+  }, [beginRequest, initial]);
 
   useEffect(loadThreads, [loadThreads]);
 
@@ -812,6 +823,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   }, [pending]);
 
   function startFresh() {
+    conversationRequest.current?.abort();
+    conversationRequest.current = null;
+    setLoading(false);
     setConversationId(null);
     try {
       sessionStorage.removeItem("ahr:conversation");
@@ -832,16 +846,19 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   /** Reopen a stored thread and keep asking inside it. */
   async function resume(id: string) {
     if (loading) return;
+    const { signal } = beginRequest();
     try {
       const response = await fetch(
         `/api/ask?conversation=${encodeURIComponent(id)}`,
+        { signal },
       );
       const data = await response.json();
       const restored: AnswerPayload[] = data.turns ?? [];
-      if (restored.length === 0) return;
+      if (signal.aborted || restored.length === 0) return;
       setTurns(restored);
       setConversationId(id);
       setSuggestions([]);
+      setReaderWindow(null);
       setError(null);
       // The list has done its job. Leaving it open would keep a stack of other
       // conversations under the one just opened, which is the shape the reader
@@ -857,25 +874,33 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       box.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       inputRef.current?.focus();
     } catch {
-      setError("这段对话没能打开，请重试");
+      if (!signal.aborted) setError({ message: "这段对话没能打开，请重试" });
     }
   }
 
   async function ask(
     text: string,
-    window?: { from: string; to: string } | null,
+    window?: AskWindow,
   ) {
     const trimmed = text.trim();
     if (trimmed.length < 2 || loading) return;
 
+    const { signal } = beginRequest();
     setLoading(true);
     setError(null);
     setPending(trimmed);
-    setQuestion("");
+    setQuestion((draft) => (draft === text ? "" : draft));
     setSuggestions([]);
     setStages([]);
     setStreamed("");
 
+    const fail = (message: string, canRetry = true) => {
+      setError({ message, retry: canRetry ? { question: text, window } : undefined });
+      setQuestion((draft) => draft || text);
+      inputRef.current?.focus();
+    };
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
       const response = await fetch("/api/ask?stream=1", {
         method: "POST",
@@ -885,22 +910,31 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
           ...(conversationId ? { conversationId } : {}),
           ...(window ? { timeFrom: window.from, timeTo: window.to } : {}),
         }),
+        signal,
       });
-
-      if (!response.ok || !response.body) {
-        const body = await response.json().catch(() => ({}));
-        setError(String(body.error ?? "回答失败"));
+      if (signal.aborted) {
+        void response.body?.cancel().catch(() => undefined);
         return;
       }
 
-      const reader = response.body.getReader();
+      if (!response.ok || !response.body) {
+        const body = await response.json().catch(() => ({}));
+        if (!signal.aborted) fail(String(body.error ?? "回答失败"), response.status !== 429);
+        return;
+      }
+
+      reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
       let seen: StageEvent[] = [];
 
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (signal.aborted) return;
+        if (done) {
+          fail("回答中断");
+          return;
+        }
         buffer += decoder.decode(value, { stream: true });
 
         // SSE frames are separated by a blank line. A frame can arrive split
@@ -945,35 +979,44 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             if (landed.queryId) {
               fetch(
                 `/api/ask?suggestions=${encodeURIComponent(landed.queryId)}`,
+                { signal },
               )
                 .then((response) => response.json())
-                .then((data) => setSuggestions(data.suggestions ?? []))
-                .catch(() => setSuggestions([]));
+                .then((data) => {
+                  if (!signal.aborted) setSuggestions(data.suggestions ?? []);
+                })
+                .catch(() => undefined);
             }
             // Append. Nothing is replaced, which is the whole design: there is
             // no slot for the previous answer to be evicted from.
             setTurns((prior) => [...prior, landed]);
-            setPending(null);
-            // The verified answer replaces the streamed copy. They are the same
-            // text by construction — the tests pin that — so this swaps in the
-            // version that also carries the citations the markers link to.
-            setStreamed("");
             setReaderWindow(null);
+            return;
           } else if (event === "error") {
-            setError(String(payload.error ?? "回答失败"));
+            fail(String(payload.error ?? "回答失败"));
+            return;
           }
         }
       }
     } catch {
-      setError("网络错误，请重试");
+      if (!signal.aborted) fail("网络错误");
     } finally {
-      setLoading(false);
-      setPending(null);
-      loadThreads();
+      if (reader) {
+        void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+      if (!signal.aborted) {
+        setLoading(false);
+        setPending(null);
+        setStages([]);
+        setStreamed("");
+        loadThreads();
+      }
     }
   }
 
   const empty = turns.length === 0 && !pending && !error;
+  const retry = error?.retry;
   // Threads other than the open one. The open one is rendered in full above;
   // listing it again would offer the reader a link to where they already are.
   const otherThreads = threads.filter(
@@ -1008,7 +1051,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             // Disabled on an empty box rather than hidden: a control that
             // disappears when it has nothing to do is one the reader cannot
             // find when it does.
-            disabled={turns.length === 0 && !pending}
+            disabled={turns.length === 0 && !pending && !error}
           >
             ＋ 新建对话
           </button>
@@ -1155,7 +1198,16 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
 
           {error && (
             <div className="ask-answer chat-error" role="alert">
-              <p className="filter-note">{error}</p>
+              <p className="filter-note">{error.message}</p>
+              {retry && (
+                <button
+                  type="button"
+                  className="ask-window-apply"
+                  onClick={() => void ask(retry.question, retry.window)}
+                >
+                  重试
+                </button>
+              )}
             </div>
           )}
 
@@ -1189,7 +1241,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             className="ask-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void ask(question);
+              void ask(question, retry?.question === question ? retry.window : undefined);
             }}
           >
             <input

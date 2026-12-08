@@ -487,6 +487,7 @@ async def ask_stream(request: AskRequest, http: Request) -> StreamingResponse:
             # A reader who navigates away mid-query must not leave the pipeline
             # running against a socket nobody is reading.
             if not task.done():
+                logger.info("rag stream client_cancelled")
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 

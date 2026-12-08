@@ -17,6 +17,10 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+from starlette.requests import Request
+
+from ahr.rag import api
 from ahr.rag.api import _sse
 from ahr.rag.service import _noop_stage
 
@@ -54,6 +58,38 @@ def test_frame_round_trips_through_a_client_style_parse() -> None:
     event, data = frame.strip().split("\n", 1)
     assert event == "event: stage"
     assert json.loads(data.removeprefix("data: ")) == payload
+
+
+@pytest.mark.asyncio
+async def test_disconnected_reader_cancels_the_answer_task(monkeypatch, caplog) -> None:
+    cancelled = asyncio.Event()
+
+    async def allow_quota(_request):
+        return None
+
+    async def wait_for_disconnect(_question, *, on_stage, **_kwargs):
+        try:
+            await on_stage("embed", {})
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(api, "_enforce_quota", allow_quota)
+    monkeypatch.setattr(api, "_enforce_spend", lambda: None)
+    monkeypatch.setattr(api, "_clients", lambda: None)
+    monkeypatch.setattr(api, "_answer", wait_for_disconnect)
+    caplog.set_level("INFO", logger=api.__name__)
+
+    response = await api.ask_stream(
+        api.AskRequest(question="取消测试"), Request({"type": "http", "headers": []})
+    )
+    frames = response.body_iterator
+    frame = await asyncio.wait_for(anext(frames), timeout=1)
+    assert frame.startswith("event: stage")
+    await frames.aclose()
+
+    assert cancelled.is_set()
+    assert "client_cancelled" in caplog.text
 
 
 # --- the stage reporter is optional ----------------------------------------
