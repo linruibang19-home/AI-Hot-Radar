@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
+from decimal import Decimal
 
 from ahr.rag.anchor import Siblings
 from ahr.rag.answer import Citation
+from ahr.rag.price_units import PriceRate, amounts_after_unit_check, explicit_usd_rate
 from ahr.rag.release_evidence import github_release_version, release_versions
 from ahr.rag.sentence_support import cited_sentences
 
@@ -25,6 +28,46 @@ _PASSAGE_PATH = re.compile(_PATH)
 _API_VERSION_PREFIX = re.compile(r"^v[0-9]+/")
 
 
+@dataclass(frozen=True)
+class CitationRequirement:
+    sentence: tuple[int, int]
+    version: str | None
+    paths: set[str]
+    rate: PriceRate | None
+
+
+@dataclass(frozen=True)
+class PassageCoverage:
+    paths: set[str]
+    amounts: frozenset[Decimal]
+
+
+def _passage_coverage(
+    passage: str, requirements: list[CitationRequirement], original_rate: PriceRate | None
+) -> dict[tuple[int, int], PassageCoverage]:
+    """Return the checked details that one anchor can contribute."""
+    versions = release_versions(passage)
+    paths = {path.lstrip("/") for path in _PASSAGE_PATH.findall(passage)}
+    paths |= {_API_VERSION_PREFIX.sub("", path) for path in paths}
+    covered = {}
+    for requirement in requirements:
+        if requirement.version and requirement.version not in versions:
+            continue
+        matching_paths = requirement.paths & paths
+        amounts = (
+            amounts_after_unit_check(requirement.rate, original_rate)
+            if requirement.rate and original_rate
+            else frozenset()
+        )
+        if (
+            matching_paths
+            or amounts
+            or (not requirement.paths and (not requirement.rate or original_rate is None))
+        ):
+            covered[requirement.sentence] = PassageCoverage(matching_paths, amounts)
+    return covered
+
+
 def check_citation_targets(
     question: str,
     answer_markdown: str,
@@ -35,12 +78,14 @@ def check_citation_targets(
 ) -> dict[tuple[int, int], set[int]]:
     """Improve same-parent anchors and return the invalid sentence–citation pairs.
 
-    Scores still order candidate anchors. Here only an explicit tag or literal
-    API path can invalidate a citation; general semantic support stays separate.
+    Scores still order candidate anchors. Check verifiable details here;
+    multiple citations may contribute different paths to one sentence.
     """
     question_versions = release_versions(question)
     by_number = {citation.number: citation for citation in citations}
-    checks: dict[int, list[tuple[tuple[int, int], str | None, set[str]]]] = defaultdict(list)
+    checks: dict[int, list[CitationRequirement]] = defaultdict(list)
+    path_requirements: dict[tuple[int, int], tuple[set[str], tuple[int, ...]]] = {}
+    amount_requirements: dict[tuple[int, int], tuple[frozenset[Decimal], tuple[int, ...]]] = {}
     for sentence in cited_sentences(answer_markdown):
         versions = release_versions(sentence.text)
         version = (
@@ -48,6 +93,11 @@ def check_citation_targets(
         )
         plain = sentence.text.replace("**", "").replace("__", "").replace("`", "")
         paths = {(left or right).lstrip("/") for left, right in _ENDPOINT_PATH.findall(plain)}
+        rate = explicit_usd_rate(plain)
+        if paths:
+            path_requirements[sentence.key] = (paths, sentence.numbers)
+        if rate:
+            amount_requirements[sentence.key] = (rate.amounts, sentence.numbers)
         for number in sentence.numbers:
             if number not in by_number:
                 continue
@@ -58,10 +108,15 @@ def check_citation_targets(
                 else None
             )
             required_version = version if tag and tag != version else None
-            if required_version or paths:
-                checks[number].append((sentence.key, required_version, paths))
+            if required_version or paths or rate:
+                checks[number].append(
+                    CitationRequirement(sentence.key, required_version, paths, rate)
+                )
 
     rejected: dict[tuple[int, int], set[int]] = defaultdict(set)
+    covered_paths: dict[tuple[int, int], set[str]] = defaultdict(set)
+    covered_amounts: dict[tuple[int, int], set[Decimal]] = defaultdict(set)
+    sentences_with_price_evidence: set[tuple[int, int]] = set()
     for number, requirements in checks.items():
         hit = by_number[number].chunk_id
         block = siblings.get(hit)
@@ -69,22 +124,34 @@ def check_citation_targets(
         if block:
             candidates.update(zip(block.chunk_ids, block.texts, strict=True))
         preferred = anchors.get(hit, hit)
-        best_failures: list[tuple[int, int]] | None = None
+        best: dict[tuple[int, int], PassageCoverage] = {}
+        best_rank = (-1, -1)
+        price_sentences = {requirement.sentence for requirement in requirements if requirement.rate}
         for candidate in dict.fromkeys((preferred, *candidates)):
             passage = candidates[candidate]
-            passage_versions = release_versions(passage)
-            passage_paths = {path.lstrip("/") for path in _PASSAGE_PATH.findall(passage)}
-            passage_paths |= {_API_VERSION_PREFIX.sub("", path) for path in passage_paths}
-            failures = [
-                key
-                for key, version, paths in requirements
-                if (version and version not in passage_versions) or not paths <= passage_paths
-            ]
-            if best_failures is None or len(failures) < len(best_failures):
-                best_failures = failures
+            original_rate = explicit_usd_rate(passage) if price_sentences else None
+            if original_rate:
+                sentences_with_price_evidence.update(price_sentences)
+            covered = _passage_coverage(passage, requirements, original_rate)
+            newly_covered = sum(
+                len(coverage.paths - covered_paths[key])
+                + len(coverage.amounts - covered_amounts[key])
+                for key, coverage in covered.items()
+            )
+            rank = (len(covered), newly_covered)
+            if rank > best_rank:
+                best, best_rank = covered, rank
                 anchors[hit] = candidate
-            if not failures:
-                break
-        for key in best_failures or ():
-            rejected[key].add(number)
+        for requirement in requirements:
+            if requirement.sentence not in best:
+                rejected[requirement.sentence].add(number)
+        for key, coverage in best.items():
+            covered_paths[key].update(coverage.paths)
+            covered_amounts[key].update(coverage.amounts)
+    for key, (required, numbers) in path_requirements.items():
+        if not required <= covered_paths[key]:
+            rejected[key].update(numbers)
+    for key, (amounts, numbers) in amount_requirements.items():
+        if key in sentences_with_price_evidence and not amounts <= covered_amounts[key]:
+            rejected[key].update(numbers)
     return dict(rejected)

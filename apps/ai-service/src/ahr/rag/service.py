@@ -1385,7 +1385,7 @@ async def answer_question(
         affected_chunks = {c.chunk_id for c in citations if c.number in rejected_numbers}
         if rejected:
             metrics["citation_pairs_rejected"] = sum(map(len, rejected.values()))
-            limitations.append("已移除与句中版本或接口路径不符的引用。")
+            limitations.append("已移除无法支持句中版本、接口路径或计价单位的引用。")
 
         # Last publication transform, after every operation that can remove a
         # citation. Running this before support gating left a real hole: a
