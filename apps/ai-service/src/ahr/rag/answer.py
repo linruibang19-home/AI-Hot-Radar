@@ -90,7 +90,7 @@ MAX_PARENT_CHARS = PARENT_BUDGET_TOKENS * CHARS_PER_TOKEN
 # carrying no `[E#]`. `drop_uncited_sentences` deletes the whole sentence,
 # taking the facts and the conclusion with it. The rule now says: state what
 # the evidence does say, cited, and put the gap in its own sentence.
-ANSWER_PROMPT_VERSION = "rag-answer-v9"
+ANSWER_PROMPT_VERSION = "rag-answer-v11"
 
 _CITATION_RE = re.compile(r"\[E(\d+)\]")
 
@@ -146,6 +146,12 @@ SYSTEM_PROMPT = """你是 AI Hot Radar 的问答助手，只依据给定证据�
 8. 数字必须保留证据中的单位、分母和比较口径。例如「每次运行」「每个完成的任务」
    不是同一个口径；不得把一个口径下的百分比改挂到另一个数字上。证据没有明确给出的
    百分比、倍数或日期差不要自行计算，只列原始数字并说明口径。
+   如果提问明确要求换算同币种的每百万、每千或每 token 报价，可以用精确十进制比例换算。
+   直接给出所问单位的换算值，普通输入、缓存输入和输出价格各用独立一句。每一句含
+   换算金额的正文都要带该类别原价的证据编号，即使相邻的原价句已经引用过。
+   例如 E1 说每百万 token 输出价 $3，问每千时，正文写「每千 token 的输出价为
+   $0.003 [E1]。」原价不必重复；不要把换算值只写在无引用的句子或 limitations 里。
+   按 token 的价格不能推成每次请求的固定金额；缺少明确的固定请求价时说明证据不足。
 9. 问题要求的直接关系、数值或承诺若不在证据中，即使证据提到同一模型的其他事实，
    也属于证据不足：把 `answer_markdown` 留空，在 `limitations` 说明缺少什么；不要用邻近
    事实拼成一个看似回答的列表。
