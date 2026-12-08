@@ -110,6 +110,7 @@ def replay(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(conversation, "cache_client", Mock())
     monkeypatch.setattr(conversation, "get_transcript", AsyncMock(return_value=None))
     monkeypatch.setattr(conversation, "put_transcript", AsyncMock())
+    monkeypatch.setattr(conversation, "entity_mentions", Mock(return_value=[]))
     for name in ("dense_search", "sparse_search", "temporal_search"):
         monkeypatch.setattr(service, name, Mock(side_effect=search))
     for name in (

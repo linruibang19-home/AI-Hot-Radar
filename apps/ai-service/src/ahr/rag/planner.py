@@ -372,6 +372,7 @@ def plan(
     window_override: tuple[date, date] | None = None,
     inherited_window: TimeRange | None = None,
     time_question: str | None = None,
+    strict_inherited_window: bool = False,
 ) -> RetrievalPlan:
     """Freeze a plan for this question.
 
@@ -429,6 +430,7 @@ def plan(
     # third turn silently widened to thirty days.
     if time_range is None and inherited_window is not None:
         time_range = replace(inherited_window, label=f"沿用对话 · {inherited_window.label}")
+        freshness_required = freshness_required or strict_inherited_window
         notes.append("问题未含时间词，沿用本次对话已确定的时间范围")
 
     elif time_range and not time_range.explicit:

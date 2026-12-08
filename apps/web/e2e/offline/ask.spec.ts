@@ -209,6 +209,40 @@ test("late follow-up suggestions stay out of the fresh conversation", async ({ p
   await expect(page.getByRole("button", { name: "迟到的追问建议" })).toHaveCount(0);
 });
 
+test("offers a clarification before distinguishing a refusal in the same thread", async ({ page }) => {
+  const input = page.getByRole("textbox", { name: "问题" });
+  const question = "那它上周有哪些更新？";
+  const clarification = "你指的是「OpenAI Java SDK」还是「OpenAI Python SDK」？";
+  await input.fill(question);
+  await page.locator(".ask-submit").click();
+  await page.evaluate((data) => {
+    const { stream } = window.asks[0];
+    stream.enqueue(Uint8Array.from(data));
+    stream.close();
+  }, answer(question, "entity-thread", {
+    kind: "clarification", answerMarkdown: clarification,
+    metrics: { route: "clarification" },
+  }));
+  await expect(page.getByRole("status")).toHaveText(clarification);
+  await expect(page.locator(".ask-refusal, .ask-source, .funnel")).toHaveCount(0);
+
+  await input.fill("OpenAI Python SDK");
+  await page.locator(".ask-submit").click();
+  expect(await page.evaluate(() => window.asks[1].body)).toMatchObject({
+    question: "OpenAI Python SDK", conversationId: "entity-thread",
+  });
+  await page.evaluate((data) => {
+    const { stream } = window.asks[1];
+    stream.enqueue(Uint8Array.from(data));
+    stream.close();
+  }, answer("OpenAI Python SDK", "entity-thread", {
+    queryId: "entity-refusal", refused: true, answerMarkdown: "",
+    refusalReason: "检索范围内没有找到该实体的原文证据",
+  }));
+  await expect(page.locator(".ask-refusal")).toContainText("检索范围内没有找到该实体的原文证据");
+  await expect(page.getByRole("status")).toHaveText(clarification);
+});
+
 const timeCases = [
   {
     name: "跨周",

@@ -42,6 +42,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 
 | 按仓库和版本选择 GitHub Release 证据 | [0042](0042-exact-github-release-evidence.md) |
 | 保留中文追问的时间范围 | [0043](0043-preserve-rag-followup-time-scope.md) |
+| 多实体追问先确定指代 | [0044](0044-resolve-multi-entity-followups-before-retrieval.md) |
 
 ## 维护规则
 

@@ -422,8 +422,14 @@ MIN_CJK_ENTITY_CHARS = 2
 _CJK_CHAR = re.compile(r"[一-鿿぀-ヿ]")
 
 
-def resolve_query_entities(connection: Any, question: str) -> frozenset[str]:
-    """Entity ids named in the question, drawn from the corpus's own vocabulary.
+@dataclass(frozen=True)
+class EntityMention:
+    entity_id: str
+    name: str
+
+
+def entity_mentions(connection: Any, question: str) -> list[EntityMention]:
+    """Named corpus entities in their order of mention.
 
     Matching against the entity table rather than running NER: the only
     entities that can affect ranking are ones the corpus already knows about,
@@ -432,7 +438,7 @@ def resolve_query_entities(connection: Any, question: str) -> frozenset[str]:
     in agreement with the first.
     """
     if not question.strip():
-        return frozenset()
+        return []
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -447,17 +453,18 @@ def resolve_query_entities(connection: Any, question: str) -> frozenset[str]:
         candidates = cursor.fetchall()
 
     lowered = question.lower()
-    matched: list[tuple[str, str]] = []
+    matched: list[tuple[int, EntityMention]] = []
     for entity_id, name in candidates:
         if _CJK_CHAR.search(name):
-            matched.append((entity_id, name))
+            if (position := lowered.find(name.lower())) >= 0:
+                matched.append((position, EntityMention(entity_id, name)))
             continue
         # Latin needs a word boundary: without it `Qwen` matches inside
         # `Qwen3.8-Max` — fine — but `ERA` also matches inside `general`.
         if len(name) < MIN_LATIN_ENTITY_CHARS:
             continue
-        if re.search(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9])", lowered):
-            matched.append((entity_id, name))
+        if match := re.search(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9])", lowered):
+            matched.append((match.start(), EntityMention(entity_id, name)))
 
     # Keep the longest name where one match is contained in another. `llama.cpp`
     # matches both `Llama` and `llama.cpp`, and the two mean different things:
@@ -469,13 +476,19 @@ def resolve_query_entities(connection: Any, question: str) -> frozenset[str]:
     # so `llama` legitimately "ends" inside `llama.cpp`. Tightening the boundary
     # would break `Qwen` matching `Qwen3.8-Max`, which is wanted. Preferring the
     # longer name keeps both.
-    names = {name.lower() for _, name in matched}
-    resolved = {
-        entity_id
-        for entity_id, name in matched
-        if not any(other != name.lower() and name.lower() in other for other in names)
-    }
-    return frozenset(resolved)
+    names = {mention.name.lower() for _, mention in matched}
+    return [
+        mention
+        for _, mention in sorted(matched, key=lambda hit: hit[0])
+        if not any(
+            other != mention.name.lower() and mention.name.lower() in other for other in names
+        )
+    ]
+
+
+def resolve_query_entities(connection: Any, question: str) -> frozenset[str]:
+    """Entity ids named in the question, drawn from the corpus's own vocabulary."""
+    return frozenset(mention.entity_id for mention in entity_mentions(connection, question))
 
 
 def _escape_lexeme(lexeme: str) -> str:
