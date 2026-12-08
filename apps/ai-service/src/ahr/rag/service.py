@@ -73,6 +73,7 @@ from ahr.rag.meta import answer_meta, looks_like_meta
 from ahr.rag.parent import expand as expand_parent
 from ahr.rag.planner import plan as build_plan
 from ahr.rag.planner import plan_from_dict
+from ahr.rag.release_evidence import release_candidates, requested_release_version
 from ahr.rag.rerank import DEFAULT_TOP_N, RerankClient, RerankUnavailableError
 from ahr.rag.retrieval import (
     EXCERPT_CHARS,
@@ -576,6 +577,7 @@ def select_evidence(
     connection: Any,
     hits: list[ChunkHit],
     *,
+    question: str = "",
     per_item: int = 2,
     per_source: int = MAX_PER_SOURCE,
     limit: int = MAX_EVIDENCE,
@@ -613,6 +615,10 @@ def select_evidence(
     # ranking below this depth cannot reach the evidence set anyway.
     pool = [hit for hit in hits[: limit * 6]]
     facts = load_chunk_facts(connection, [hit.chunk_id for hit in pool])
+    version = requested_release_version(question)
+    release = release_candidates(question, version, pool, facts) if version else None
+    if release is not None:
+        pool = release
 
     capped: list[str] = []
     seen: dict[str, int] = {}
@@ -654,7 +660,7 @@ def select_evidence(
             outcomes[chunk_id] = DROPPED_BUDGET if why == "budget" else DROPPED_STORY_FOLD
         trace.record_outcomes(outcomes)
 
-    stats = {
+    stats: dict[str, Any] = {
         "candidates": len(capped),
         "after_story_folding": len(folded),
         "stories_folded": len(capped) - len(folded),
@@ -665,6 +671,9 @@ def select_evidence(
         "distinct_sources": len({facts[c].source_id for c in ordered if c in facts}),
         "source_capped": sum(1 for why in outcomes.values() if why == DROPPED_SOURCE_CAP),
     }
+    if release is not None:
+        stats["requested_release_version"] = version
+        stats["release_evidence_missing"] = not ordered
     return ordered, stats
 
 
@@ -680,6 +689,7 @@ class _CacheState:
     fingerprint: str
     vector: list[float] | None = None
     embedding_hit: bool = False
+    allow_semantic: bool = True
 
     def as_metrics(self) -> dict[str, Any]:
         return {
@@ -777,7 +787,9 @@ async def _from_cache(
         prompt_version=ANSWER_PROMPT_VERSION,
         window=f"{window_override[0]}..{window_override[1]}" if window_override else None,
     )
-    state = _CacheState(key=key, fingerprint=fingerprint)
+    state = _CacheState(
+        key=key, fingerprint=fingerprint, allow_semantic=requested_release_version(question) is None
+    )
     client = cache_client()
 
     step = time.monotonic()
@@ -805,7 +817,12 @@ async def _from_cache(
 
     state.vector = vector
 
-    near = None if bypass else await semantic_lookup(client, vector, fingerprint=fingerprint)
+    # Nearby version numbers can be nearly identical embeddings.
+    near = (
+        await semantic_lookup(client, vector, fingerprint=fingerprint)
+        if state.allow_semantic and not bypass
+        else None
+    )
     if near is not None:
         neighbour, similarity = near
         stored = await get_answer(client, neighbour)
@@ -833,7 +850,7 @@ async def _store_in_cache(answer: Answer, state: _CacheState) -> None:
     """
     client = cache_client()
     await put_answer(client, state.key, answer.as_dict())
-    if state.vector is not None and not answer.refused:
+    if state.allow_semantic and state.vector is not None and not answer.refused:
         await semantic_remember(client, state.vector, key=state.key, fingerprint=state.fingerprint)
 
 
@@ -1036,7 +1053,9 @@ async def answer_question(
         )
         metrics["cache"] = cache_state.as_metrics()
         step = time.monotonic()
-        chunk_ids, selection_stats = select_evidence(connection, hits, trace=trace)
+        chunk_ids, selection_stats = select_evidence(
+            connection, hits, question=question, trace=trace
+        )
         metrics["selection"] = selection_stats
         evidence = load_evidence(connection, chunk_ids)
         metrics["stages_ms"]["select"] = int((time.monotonic() - step) * 1000)
@@ -1069,13 +1088,21 @@ async def answer_question(
         await report("parent", {"ms": metrics["stages_ms"]["parent"], "tiers": tiers})
 
         if not evidence:
+            no_official_release = selection_stats.get("release_evidence_missing")
+            limitation = (
+                f"本次检索未找到 {selection_stats['requested_release_version']} 的官方发布说明"
+                if no_official_release
+                else "检索没有返回任何内容"
+            )
+            if no_official_release:
+                metrics["refusal_cause"] = "missing_exact_release_evidence"
             result = Answer(
                 question=question,
                 answer_markdown="",
                 citations=[],
-                limitations=["检索没有返回任何内容"],
+                limitations=[limitation],
                 refused=True,
-                refusal_reason="检索为空",
+                refusal_reason="缺少目标版本的官方证据" if no_official_release else "检索为空",
                 plan=retrieval_plan,
                 metrics=metrics,
                 asked_at=moment,

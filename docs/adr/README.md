@@ -40,6 +40,8 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | MiniMax 生成主备切换 | [0040](0040-generation-failover-to-deepseek.md) |
 | DeepSeek 备用生成日额度与任务优先级 | [0041](0041-deepseek-standby-budget.md) |
 
+| 按仓库和版本选择 GitHub Release 证据 | [0042](0042-exact-github-release-evidence.md) |
+
 ## 维护规则
 
 1. 数据库/队列/搜索引擎、服务边界、认证、RAG 检索策略、核心实体或破坏性 API 改动，先写 ADR 再改代码。
