@@ -194,6 +194,10 @@ def _as_int(text: str) -> int | None:
 _SPAN_PREFIX = r"(?:过去|近|最近|last|past)"
 _NUMBERED_DAYS = re.compile(rf"{_SPAN_PREFIX}\s*(\d{{1,3}}|{_CN_NUMBER})\s*(?:天|日|days?)")
 _NUMBERED_WEEKS = re.compile(rf"{_SPAN_PREFIX}\s*(\d{{1,2}}|{_CN_NUMBER})\s*(?:周|星期|weeks?)")
+_NAMED_DAY = re.compile(
+    r"(?<![A-Za-z0-9_.-])(\d{4}-\d{2}-\d{2}|\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)"
+    r"\s*(?:当天|当日)"
+)
 
 # 「今天是几号」 asks what the date is. It is not a constraint on the content,
 # and reading it as one narrowed the window to a single day: measured 2026-08-29,
@@ -245,8 +249,8 @@ def resolve_time_range(question: str, asked_at: datetime) -> TimeRange | None:
     Returns None when the question carries no time sense at all — an explainer
     about how an architecture works should not be restricted to last week.
 
-    When a question carries more than one expression the widest wins, not the
-    first one listed. The list is ordered by specificity so that 上周 is tested
+    A named calendar day is an exact constraint. Among relative expressions the
+    widest wins, not the first one listed. The list is ordered so that 上周 is tested
     before 本周, and returning on the first hit quietly turned that ordering
     into a priority: 「今天是几号？最近一周内…」 matched 今天 and never reached
     最近, which is a one-day window over a corpus that publishes a few items a
@@ -257,6 +261,12 @@ def resolve_time_range(question: str, asked_at: datetime) -> TimeRange | None:
     """
     local_now = asked_at.astimezone(DISPLAY_TIMEZONE)
     question = _DATE_QUESTION.sub(" ", question)
+    if match := _NAMED_DAY.search(question):
+        try:
+            requested_day = date(*(int(part) for part in re.findall(r"\d+", match[1])))
+            return range_from_dates(requested_day, requested_day)
+        except (ValueError, OverflowError):
+            pass
 
     candidates: list[TimeRange] = []
     for pattern, kind in _EXPLICIT_WINDOWS:
@@ -405,9 +415,12 @@ def plan(
     time_range = resolve_time_range(
         time_question if time_question is not None else question, moment
     )
-    freshness_required = query_type in {"recent_updates", "timeline"} or bool(
-        time_range and time_range.explicit
-    )
+    # A resolved window constrains evidence even when the question asks for
+    # a single fact. The user's date and the query type are independent.
+    freshness_required = time_range is not None or query_type in {
+        "recent_updates",
+        "timeline",
+    }
 
     notes: list[str] = []
     if window_override is not None:
