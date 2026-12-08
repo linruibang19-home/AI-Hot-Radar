@@ -920,6 +920,13 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 证据不足时明确拒答。核对事件折叠和语义缓存隔离，分别记录旧证据误用、历史错引和误拒。
 见[回放记录](../status/evidence/rag-same-window-correction-20261208.md)。
 
+### TASK-M4-017｜第二组官方公告的更正核验
+
+**依据**：AHR-RAG-400 §7–§10、§14，[ADR-0052](../adr/0052-reuse-official-date-correction-resolution.md)。
+**验收**：用 GitHub Enterprise Cloud 自托管 runner 的原公告和更正做同窗回放，核对当前与历史的
+日期和原文引用，缺少有效性证据时拒答。另验证 Data Residency 的适用范围和跨主题缓存隔离。
+分别记录旧证据误用和误拒，见[回放记录](../status/evidence/rag-github-runner-correction-20261208.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：
