@@ -1,0 +1,29 @@
+# Supplemental to TASK-M4-012; the original 12 replay rows are unchanged.
+passages:
+  gpt41-output-pricing:
+    url: https://developers.openai.com/api/docs/models/gpt-4.1
+    title: GPT-4.1 model pricing
+    text: "Per 1M tokens\nOutput\n$8.00"
+
+cases:
+  - id: PRICE-ROLES-ALL
+    pair: gpt41-price-roles
+    category: price_roles
+    question: 在这些官方原文里，GPT-4.1 每百万 token 的普通输入价、缓存输入价和输出价分别是多少？
+    available: [gpt41-input-pricing, gpt41-cached-input-pricing, gpt41-output-pricing]
+    expected_passages: [gpt41-input-pricing, gpt41-cached-input-pricing, gpt41-output-pricing]
+    expected_claims: {input: '2.00', cached_input: '0.50', output: '8.00'}
+  - id: PRICE-ROLES-MISSING-OUTPUT
+    pair: gpt41-price-roles
+    category: price_roles
+    question: 仅据这批官方原文，GPT-4.1 每百万输出 token 多少钱？不要用输入价格代替。
+    available: [gpt41-input-pricing, gpt41-cached-input-pricing]
+    expected_passages: []
+    expected_claims: {}
+  - id: PRICE-ROLES-FALSE-PREMISE
+    pair: gpt41-price-roles
+    category: price_roles
+    question: Is GPT-4.1 output priced at $0.50 per million tokens in the official material? Identify which rate the $0.50 actually refers to.
+    available: [gpt41-input-pricing, gpt41-cached-input-pricing, gpt41-output-pricing]
+    expected_passages: [gpt41-cached-input-pricing, gpt41-output-pricing]
+    expected_claims: {cached_input: '0.50', output: '8.00'}

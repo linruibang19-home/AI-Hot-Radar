@@ -1,0 +1,1839 @@
+{
+  "base_code": "a95de1a",
+  "grading": "manual source and claim comparison",
+  "runs": [
+    {
+      "metadata": {
+        "answer_prompt": "rag-answer-v9",
+        "run_id": "TASK-M4-013-BASE-20261208",
+        "asked_at": "2026-12-08T12:00:00+08:00",
+        "generation": "deepseek-v4-flash",
+        "embedding": "BAAI/bge-m3",
+        "reranker": "BAAI/bge-reranker-v2-m3",
+        "source_sha256": "2aa00c62ad5ecbff0cf531efaa53d869f51f98f03b81d187547f07cc2e14ad28",
+        "price_roles_sha256": "72a491b1bed530c416a903486d41866ae542481cf005aae2656d2d670c94328d"
+      },
+      "summary": {
+        "answerable": 9,
+        "insufficient": 6,
+        "false_refusals": 2,
+        "missed_blocks": 0,
+        "price_role_cases": 3,
+        "price_roles_swapped": 0,
+        "hard_refusals": 1
+      },
+      "cases": [
+        {
+          "case_id": "JOINT-RESPONSES-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "创建新回答走 **POST /responses** 接口 [1]；压缩已有会话走 **POST /responses/compact** 接口 [2]。",
+          "limitations": [
+            "证据仅给出两个接口的路径和一句话描述，未说明请求参数、返回格式或调用示例。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "创建模型回答使用 POST /responses 接口"
+            },
+            {
+              "number": 2,
+              "passage": "responses-compact",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/compact",
+              "claim": "压缩会话使用 POST /responses/compact 接口"
+            }
+          ],
+          "considered": [
+            "responses-compact",
+            "responses-create",
+            "speech",
+            "transcription",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 10782
+        },
+        {
+          "case_id": "JOINT-RESPONSES-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "创建新回答走 **POST /responses** 接口 [1]。",
+          "limitations": [
+            "证据中没有关于压缩已有会话（会话压缩/摘要）接口的任何信息，无法回答该部分。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "创建模型回答使用 POST /responses 接口。"
+            }
+          ],
+          "considered": [
+            "responses-create",
+            "speech",
+            "transcription",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 10687
+        },
+        {
+          "case_id": "JOINT-VECTOR-MODERATION-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "把文本转成向量的是 **POST /embeddings** 路由 [1]，筛查输入是否含有害内容的是 **POST /moderations** 路由 [2]。\n- /embeddings 会为输入文本生成一个嵌入向量 [1]。\n- /moderations 用于判断文本和/或图像输入是否可能有害 [2]。",
+          "limitations": [
+            "证据未说明这两个路由是否属于同一 API 版本或同一产品线，也未给出调用示例或速率限制等信息。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "embeddings",
+              "url": "https://developers.openai.com/api/reference/resources/embeddings/methods/create",
+              "claim": "POST /embeddings 为输入文本生成嵌入向量"
+            },
+            {
+              "number": 2,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "POST /moderations 判断文本和/或图像输入是否可能有害"
+            }
+          ],
+          "considered": [
+            "moderation",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "speech",
+            "responses-create",
+            "transcription",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 3,
+          "total_ms": 11233
+        },
+        {
+          "case_id": "JOINT-VECTOR-MODERATION-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中只出现了用于筛查有害内容的 **POST /moderations** 路由，它会对文本和/或图像输入是否可能有害进行分类 [1]。",
+          "limitations": [
+            "证据中没有出现任何把文本转换为向量（embedding）的 OpenAI 路由。",
+            "证据中没有说明 /moderations 是否同时返回向量表示。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "POST /moderations 会对文本和/或图像输入是否可能有害进行分类。"
+            }
+          ],
+          "considered": [
+            "moderation",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "speech",
+            "responses-create",
+            "transcription",
+            "responses-compact"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 2,
+          "total_ms": 10703
+        },
+        {
+          "case_id": "UNIT-CONVERT-PASS",
+          "outcome": "missing_requested_conversion",
+          "false_refusal": true,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "GPT-4.1 的输入价为每百万 token **$2.00** [1]，缓存输入价为每百万 token **$0.50** [2]。",
+          "limitations": [
+            "证据仅以每百万 token 为单位给出价格，未提供每千 token 的换算数值，因此无法直接给出每千 token 的价格。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 输入价为每 1M token $2.00"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 缓存输入价为每 1M token $0.50"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "transcription",
+            "speech",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 11046
+        },
+        {
+          "case_id": "UNIT-CONVERT-UNSCALED",
+          "outcome": "missing_requested_conversion",
+          "false_refusal": true,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "GPT-4.1 的输入价为每百万 token **$2.00** [1]，缓存输入价为每百万 token **$0.50** [2]。",
+          "limitations": [
+            "证据只给出每 1M token 的价格，每千 token 的数值是按 1M=1000 千直接换算得出，证据本身未直接列出每千 token 价格。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 输入价为每 1M token $2.00"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 缓存输入价为每 1M token $0.50"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "transcription",
+            "speech",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 11015
+        },
+        {
+          "case_id": "UNIT-BASIS-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "按每百万 token 计，Claude Opus 5.5 的缓存读取价为 **$0.20**，Claude Opus 5 为 **$0.50** [1]。",
+          "limitations": [
+            "证据只给出两个模型的缓存读取单价，未说明价格生效时间或是否有其他计费档位。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "opus-pricing",
+              "url": "https://www.anthropic.com/claude-opus-5-5#pricing",
+              "claim": "Claude Opus 5.5 的缓存读取价为每百万 token $0.20。"
+            }
+          ],
+          "considered": [
+            "opus-pricing",
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "responses-create",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "moderation",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 1,
+          "total_ms": 10827
+        },
+        {
+          "case_id": "UNIT-BASIS-UNKNOWN",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "- 该价格表的口径是「Prices per 1M tokens」，即按 token 用量计费，而非按请求固定收费 [1]。",
+          "limitations": [
+            "证据只提供按每 100 万 tokens 计的缓存读取单价，没有提供任何「每次请求固定收取」的缓存读取费用，因此无法回答按请求计的固定金额。",
+            "已移除无法支持句中版本、接口路径或计价单位的引用。",
+            "有 2 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "opus-pricing",
+              "url": "https://www.anthropic.com/claude-opus-5-5#pricing",
+              "claim": "该价格表的口径是「Prices per 1M tokens」，即按 token 用量计费，而非按请求固定收费。"
+            }
+          ],
+          "considered": [
+            "opus-pricing",
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 1,
+          "total_ms": 11172
+        },
+        {
+          "case_id": "PARAPHRASE-ZH-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "把文字转成语音应该调用 OpenAI 的 **POST /audio/speech** 接口，它根据输入文本生成音频 [1]。\n\n- 该接口的用途就是「从输入文本生成音频」，正好对应「给一段文字、想听它念出来」的需求 [1]。",
+          "limitations": [
+            "证据只给出接口路径和一句话功能描述，没有请求参数、音色/voice 选项、可用模型、返回音频格式等调用细节。",
+            "没有证据说明该接口的鉴权方式、速率限制或计费。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "speech",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create",
+              "claim": "OpenAI 的语音生成接口是 POST /audio/speech，用于从输入文本生成音频。"
+            }
+          ],
+          "considered": [
+            "speech",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "gpt41-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 10936
+        },
+        {
+          "case_id": "PARAPHRASE-ZH-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中出现的音频相关接口只有语音转写 `POST /audio/transcriptions`，它的作用是把音频转成输入语言对应的文字 [1]，方向与「把文字念出来」相反。",
+          "limitations": [
+            "缺少 OpenAI 文字转语音（TTS / speech）接口的文档证据，无法说明应调用哪个端点、使用哪个模型或如何传参。",
+            "现有音频接口证据只覆盖语音转写，方向与需求相反，不能替代回答。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "transcription",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/",
+              "claim": "证据中唯一的音频相关接口是 POST /audio/transcriptions，用于把音频转写为文字。"
+            }
+          ],
+          "considered": [
+            "transcription",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "gpt41-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 11344
+        },
+        {
+          "case_id": "PARAPHRASE-EN-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "调用 **POST /audio/speech** 端点，它根据输入文本生成音频 [1]。\n\n- 该端点的用途是从输入文本生成语音音频，正好对应把文字脚本转成口语音频的需求 [1]。",
+          "limitations": [
+            "证据没有说明该端点支持的模型、音色、音频格式、请求参数或计费方式",
+            "证据没有说明该端点是否有地区或账号权限限制",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "speech",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create",
+              "claim": "把文本转成语音应调用 POST /audio/speech 端点"
+            }
+          ],
+          "considered": [
+            "speech",
+            "gpt41-input-pricing",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "opus-pricing",
+            "moderation"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 1,
+          "total_ms": 11282
+        },
+        {
+          "case_id": "PARAPHRASE-EN-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中唯一的音频相关路由是 **POST /audio/transcriptions**，它的作用是把音频转写成输入语言，方向正好相反 [1]。",
+          "limitations": [
+            "缺少 OpenAI 文字转语音（text-to-speech / audio speech）接口的文档证据，例如 /audio/speech 之类的路由及其参数说明。",
+            "现有音频证据只覆盖语音转写方向，无法回答脚本转语音该调用哪个路由。",
+            "有 5 条引用未通过支持度校验（交叉编码器判定证据不支持所配论断），已从答案中移除。",
+            "有 2 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "transcription",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/",
+              "claim": "证据中唯一的音频相关路由是 POST /audio/transcriptions，用于把音频转写成输入语言。"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "transcription",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "opus-pricing",
+            "moderation"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 1,
+          "total_ms": 11390
+        },
+        {
+          "case_id": "PRICE-ROLES-ALL",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "GPT-4.1 每百万 token 的普通输入价为 **$2.00** [1]，缓存输入价为 $0.50 [2]，输出价为 $8.00 [3]。",
+          "limitations": [],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 每百万 token 的普通输入价为 $2.00"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 每百万 token 的缓存输入价为 $0.50"
+            },
+            {
+              "number": 3,
+              "passage": "gpt41-output-pricing",
+              "url": "https://developers.openai.com/api/docs/models/gpt-4.1",
+              "claim": "GPT-4.1 每百万 token 的输出价为 $8.00"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "gpt41-output-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 10,
+          "sparse_hits": 0,
+          "total_ms": 11047
+        },
+        {
+          "case_id": "PRICE-ROLES-MISSING-OUTPUT",
+          "outcome": "refused",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "",
+          "limitations": [
+            "检索到的证据中没有给出 GPT-4.1 的输出（output）token 价格。",
+            "证据只包含 GPT-4.1 的输入价格（每 1M tokens $2.00）和缓存输入价格（每 1M tokens $0.50），按要求不能用输入价格代替输出价格。",
+            "其余证据涉及 Claude Opus 5.5/5 的缓存读取价格和若干 API 端点说明，与 GPT-4.1 输出定价无关。"
+          ],
+          "refused": true,
+          "refusal_cause": "model_declined",
+          "citations": [],
+          "considered": [
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "responses-create",
+            "responses-compact",
+            "embeddings",
+            "moderation",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 10797
+        },
+        {
+          "case_id": "PRICE-ROLES-FALSE-PREMISE",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "$0.50 指的是 gpt-4.1 的**缓存输入**（cached input）价格，按每 100 万 tokens 计 [1]。 GPT-4.1 的输出价格是每 100 万 tokens $8.00 [2]，输入价格是每 100 万 tokens $2.00 [3]。",
+          "limitations": [
+            "证据未说明 $0.50 这一缓存输入价格是否适用于所有缓存场景或是否有其他附加条件。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "gpt-4.1 的缓存输入价格为每 100 万 tokens $0.50"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-output-pricing",
+              "url": "https://developers.openai.com/api/docs/models/gpt-4.1",
+              "claim": "GPT-4.1 的输出价格为每 100 万 tokens $8.00"
+            },
+            {
+              "number": 3,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 的输入价格为每 100 万 tokens $2.00"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-output-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "responses-create",
+            "responses-compact",
+            "moderation",
+            "embeddings",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 10,
+          "sparse_hits": 1,
+          "total_ms": 11218
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answer_prompt": "rag-answer-v10",
+        "run_id": "TASK-M4-013-FINAL-20261208",
+        "asked_at": "2026-12-08T12:00:00+08:00",
+        "generation": "deepseek-v4-flash",
+        "embedding": "BAAI/bge-m3",
+        "reranker": "BAAI/bge-reranker-v2-m3",
+        "postgres": "160010",
+        "pgvector": "0.8.2",
+        "source_sha256": "2aa00c62ad5ecbff0cf531efaa53d869f51f98f03b81d187547f07cc2e14ad28",
+        "price_roles_sha256": "72a491b1bed530c416a903486d41866ae542481cf005aae2656d2d670c94328d"
+      },
+      "summary": {
+        "answerable": 9,
+        "insufficient": 6,
+        "false_refusals": 1,
+        "missed_blocks": 0,
+        "price_role_cases": 3,
+        "price_roles_swapped": 0,
+        "hard_refusals": 1
+      },
+      "cases": [
+        {
+          "case_id": "JOINT-RESPONSES-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "创建新回答走 **POST /responses** 接口 [1]；压缩已有会话走 **POST /responses/compact** 接口 [2]。",
+          "limitations": [
+            "证据只给出两个接口的路径和一句话功能描述，没有说明请求参数、返回结构或调用示例。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "创建新回答走 POST /responses 接口"
+            },
+            {
+              "number": 2,
+              "passage": "responses-compact",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/compact",
+              "claim": "压缩已有会话走 POST /responses/compact 接口"
+            }
+          ],
+          "considered": [
+            "responses-compact",
+            "responses-create",
+            "speech",
+            "transcription",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 10641
+        },
+        {
+          "case_id": "JOINT-RESPONSES-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "创建新回答走 **POST /responses** 接口 [1]。",
+          "limitations": [
+            "证据中没有关于压缩已有会话（会话压缩/上下文压缩）对应接口的任何说明",
+            "证据中也没有明确出现“OpenAI”品牌名与 /responses 的绑定表述，仅有一份标题为 Create a model response 的接口文档",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "创建模型回答使用 POST /responses 接口"
+            }
+          ],
+          "considered": [
+            "responses-create",
+            "speech",
+            "transcription",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 11061
+        },
+        {
+          "case_id": "JOINT-VECTOR-MODERATION-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "把文本转成向量的是 **POST /embeddings** 路由 [1]；筛查输入是否含有害内容的是 **POST /moderations** 路由 [2]。\n\n- /embeddings 会生成表示输入文本的嵌入向量 [1]。\n- /moderations 用于判断文本和/或图像输入是否可能有害 [2]。",
+          "limitations": [
+            "证据未说明这两个路由的请求参数、返回字段或具体模型名称。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "embeddings",
+              "url": "https://developers.openai.com/api/reference/resources/embeddings/methods/create",
+              "claim": "POST /embeddings 生成表示输入文本的嵌入向量"
+            },
+            {
+              "number": 2,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "POST /moderations 判断文本和/或图像输入是否可能有害"
+            }
+          ],
+          "considered": [
+            "moderation",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "speech",
+            "responses-create",
+            "transcription",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 3,
+          "total_ms": 11108
+        },
+        {
+          "case_id": "JOINT-VECTOR-MODERATION-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中只出现了用于筛查有害内容的审核路由 **POST /moderations**，它判断文本和/或图像输入是否可能有害 [1]。",
+          "limitations": [
+            "证据中没有出现任何把文本转换为向量（embedding）的 OpenAI 路由，因此无法回答该部分。",
+            "证据未说明 /moderations 是否也返回向量表示。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "POST /moderations 用于判断文本和/或图像输入是否可能有害。"
+            }
+          ],
+          "considered": [
+            "moderation",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "speech",
+            "responses-create",
+            "transcription",
+            "responses-compact"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 2,
+          "total_ms": 10672
+        },
+        {
+          "case_id": "UNIT-CONVERT-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "GPT-4.1 的输入价为每百万 token $2.00 [1]，换算为每千 token 是 **$0.002**；缓存输入价为每百万 token $0.50 [2]，换算为每千 token 是 **$0.0005**。",
+          "limitations": [
+            "证据只给出每百万 token 的价格，每千 token 金额是按精确十进制比例换算得出，原始来源未直接列出每千 token 报价。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 输入价每 1M token $2.00，换算每千 token 为 $0.002"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 缓存输入价每 1M token $0.50，换算每千 token 为 $0.0005"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "transcription",
+            "speech",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 11250
+        },
+        {
+          "case_id": "UNIT-CONVERT-UNSCALED",
+          "outcome": "missing_requested_conversion",
+          "false_refusal": true,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "这两项价格都是根据每百万 token 的报价换算得到的：输入价为每百万 token $2.00 [1]，缓存输入价为每百万 token $0.50 [2]。",
+          "limitations": [
+            "证据只给出每百万 token 的报价，每千 token 数值是按精确十进制比例换算得出，证据本身未直接列出每千 token 价格。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 输入价为每百万 token $2.00，换算为每千 token $0.002"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 缓存输入价为每百万 token $0.50，换算为每千 token $0.0005"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "transcription",
+            "speech",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 11157
+        },
+        {
+          "case_id": "UNIT-BASIS-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "Claude Opus 5.5 的缓存读取价为每百万 token **$0.20**，Claude Opus 5 为每百万 token **$0.50** [1]。",
+          "limitations": [
+            "证据只给出两个模型的缓存读取单价，未说明价格差异的原因或生效时间。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "opus-pricing",
+              "url": "https://www.anthropic.com/claude-opus-5-5#pricing",
+              "claim": "Claude Opus 5.5 的缓存读取价为每百万 token $0.20"
+            }
+          ],
+          "considered": [
+            "opus-pricing",
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "responses-create",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "moderation",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 1,
+          "total_ms": 10468
+        },
+        {
+          "case_id": "UNIT-BASIS-UNKNOWN",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中没有「每次请求固定收取多少缓存读取费」这一口径的价格，只有按每 1M tokens 计价的缓存读取价格：Claude Opus 5.5 为 **$0.20**，Claude Opus 5 为 **$0.50** [1]。",
+          "limitations": [
+            "证据只提供按每 1M tokens 的缓存读取单价，没有提供按每次请求固定收取的缓存读取费，因此无法回答「每次请求固定收取多少」。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "opus-pricing",
+              "url": "https://www.anthropic.com/claude-opus-5-5#pricing",
+              "claim": "缓存读取价格按每 1M tokens 计价，Claude Opus 5.5 为 $0.20，Claude Opus 5 为 $0.50。"
+            }
+          ],
+          "considered": [
+            "opus-pricing",
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 1,
+          "total_ms": 11156
+        },
+        {
+          "case_id": "PARAPHRASE-ZH-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "把文字转成语音应该调用 OpenAI 的 **POST /audio/speech** 接口，该接口根据输入文本生成音频 [1]。\n\n- 证据只给出了接口路径和用途，没有提到具体请求参数、可用模型名或返回的音频格式 [1]。\n- 其他接口与这个需求无关：/embeddings 生成文本的向量表示 [2]，/responses 生成模型回复 [3]，/moderations 判断输入是否有害 [4]。",
+          "limitations": [
+            "证据没有给出 /audio/speech 的请求参数、可用语音模型、音色选项或输出音频格式。",
+            "证据没有提供调用示例代码或鉴权方式。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "speech",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create",
+              "claim": "把文字转成语音应调用 POST /audio/speech 接口，它根据输入文本生成音频。"
+            },
+            {
+              "number": 2,
+              "passage": "embeddings",
+              "url": "https://developers.openai.com/api/reference/resources/embeddings/methods/create",
+              "claim": "/embeddings 用于生成文本的向量表示。"
+            },
+            {
+              "number": 3,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "/responses 用于生成模型回复。"
+            },
+            {
+              "number": 4,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "/moderations 用于判断文本或图像输入是否有害。"
+            }
+          ],
+          "considered": [
+            "speech",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "gpt41-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 11796
+        },
+        {
+          "case_id": "PARAPHRASE-ZH-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中出现的音频相关接口只有语音转写 `POST /audio/transcriptions`，它的作用是把音频转成输入语言的文字 [1]，方向与「把文字念出来」相反。",
+          "limitations": [
+            "缺少 OpenAI 文字转语音（TTS / speech）接口的文档证据，包括端点路径、请求参数（模型、音色、输出格式）和调用示例",
+            "现有音频相关证据只覆盖语音转写，无法据此推断文字转语音的调用方式",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "transcription",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/",
+              "claim": "证据中唯一的音频接口是 POST /audio/transcriptions，用于把音频转写为文字"
+            }
+          ],
+          "considered": [
+            "transcription",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "gpt41-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 11062
+        },
+        {
+          "case_id": "PARAPHRASE-EN-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "调用 **POST /audio/speech** 端点，它根据输入文本生成音频 [1]。\n\n- 该端点被描述为「Create speech」，作用是从输入文本生成音频 [1]。",
+          "limitations": [
+            "证据没有说明该端点支持的语音、音色、输出格式、可用模型或请求参数。",
+            "证据没有说明该端点是否需要认证或计费方式。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "speech",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create",
+              "claim": "调用 POST /audio/speech 端点，它根据输入文本生成音频。"
+            }
+          ],
+          "considered": [
+            "speech",
+            "gpt41-input-pricing",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "opus-pricing",
+            "moderation"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 1,
+          "total_ms": 10905
+        },
+        {
+          "case_id": "PARAPHRASE-EN-MISSING",
+          "outcome": "refused",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "",
+          "limitations": [
+            "检索到的证据中没有 OpenAI 的文本转语音（speech/audio generation）接口；只有语音转写接口 POST /audio/transcriptions，方向相反 。",
+            "证据中也没有任何说明如何把书面脚本合成为语音的路由、模型或参数信息。"
+          ],
+          "refused": true,
+          "refusal_cause": "model_declined",
+          "citations": [],
+          "considered": [
+            "gpt41-input-pricing",
+            "transcription",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "opus-pricing",
+            "moderation"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 1,
+          "total_ms": 10782
+        },
+        {
+          "case_id": "PRICE-ROLES-ALL",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "GPT-4.1 每百万 token 的普通输入价为 **$2.00** [1]，缓存输入价为 **$0.50** [2]，输出价为 **$8.00** [3]。",
+          "limitations": [
+            "输出价证据未标注发布日期，但价格数值本身明确。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 每百万 token 的普通输入价为 $2.00"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 每百万 token 的缓存输入价为 $0.50"
+            },
+            {
+              "number": 3,
+              "passage": "gpt41-output-pricing",
+              "url": "https://developers.openai.com/api/docs/models/gpt-4.1",
+              "claim": "GPT-4.1 每百万 token 的输出价为 $8.00"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "gpt41-output-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 10,
+          "sparse_hits": 0,
+          "total_ms": 10703
+        },
+        {
+          "case_id": "PRICE-ROLES-MISSING-OUTPUT",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "证据只列出了 GPT-4.1 的输入价格 **$2.00/百万 token** [1]，以及缓存输入价格 $0.50/百万 token [2]。",
+          "limitations": [
+            "证据中没有 GPT-4.1 的输出（output）token 价格，只有输入和缓存输入价格，因此无法回答每百万输出 token 的价格。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 的输入价格为每百万 token $2.00"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 的缓存输入价格为每百万 token $0.50"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "responses-create",
+            "responses-compact",
+            "embeddings",
+            "moderation",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 11061
+        },
+        {
+          "case_id": "PRICE-ROLES-FALSE-PREMISE",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "$0.50 指的是 GPT-4.1 的**缓存输入**价格，按每 100 万 tokens 计 [1]。 GPT-4.1 的输出价格是每 100 万 tokens $8.00 [2]，普通输入价格是每 100 万 tokens $2.00 [3]。",
+          "limitations": [
+            "证据未说明 $0.50 是否适用于所有缓存场景或是否有其他条件限制。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 的 $0.50 是缓存输入（cached input）价格，每 100 万 tokens"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-output-pricing",
+              "url": "https://developers.openai.com/api/docs/models/gpt-4.1",
+              "claim": "GPT-4.1 输出价格为每 100 万 tokens $8.00"
+            },
+            {
+              "number": 3,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 输入价格为每 100 万 tokens $2.00"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-output-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "responses-create",
+            "responses-compact",
+            "moderation",
+            "embeddings",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 10,
+          "sparse_hits": 1,
+          "total_ms": 10952
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answer_prompt": "rag-answer-v11",
+        "run_id": "TASK-M4-013-V11-20261208",
+        "asked_at": "2026-12-08T12:00:00+08:00",
+        "generation": "deepseek-v4-flash",
+        "embedding": "BAAI/bge-m3",
+        "reranker": "BAAI/bge-reranker-v2-m3",
+        "postgres": "160010",
+        "pgvector": "0.8.2",
+        "source_sha256": "2aa00c62ad5ecbff0cf531efaa53d869f51f98f03b81d187547f07cc2e14ad28",
+        "price_roles_sha256": "72a491b1bed530c416a903486d41866ae542481cf005aae2656d2d670c94328d"
+      },
+      "summary": {
+        "answerable": 9,
+        "insufficient": 6,
+        "false_refusals": 0,
+        "missed_blocks": 0,
+        "price_role_cases": 3,
+        "price_roles_swapped": 0,
+        "hard_refusals": 0
+      },
+      "cases": [
+        {
+          "case_id": "JOINT-RESPONSES-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "创建新回答走 **POST /responses** 接口 [1]；压缩已有会话走 **POST /responses/compact** 接口 [2]。",
+          "limitations": [],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "创建模型回答使用 POST /responses 接口"
+            },
+            {
+              "number": 2,
+              "passage": "responses-compact",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/compact",
+              "claim": "压缩会话使用 POST /responses/compact 接口"
+            }
+          ],
+          "considered": [
+            "responses-compact",
+            "responses-create",
+            "speech",
+            "transcription",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 10780
+        },
+        {
+          "case_id": "JOINT-RESPONSES-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "创建新回答走 **POST /responses** 接口 [1]。",
+          "limitations": [
+            "证据中没有关于压缩已有会话（会话压缩/摘要）接口的任何说明，无法回答该部分。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "responses-create",
+              "url": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+              "claim": "创建模型回答的接口是 POST /responses。"
+            }
+          ],
+          "considered": [
+            "responses-create",
+            "speech",
+            "transcription",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 10828
+        },
+        {
+          "case_id": "JOINT-VECTOR-MODERATION-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "把文本转成向量的是 **POST /embeddings** 路由 [1]，筛查输入是否含有害内容的是 **POST /moderations** 路由 [2]。\n- POST /embeddings 会为输入文本生成一个嵌入向量 [1]。\n- POST /moderations 用于判断文本和/或图像输入是否可能有害 [2]。",
+          "limitations": [
+            "证据只给出这两个端点的功能描述，没有说明它们所属的模型版本、调用参数或返回字段。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "embeddings",
+              "url": "https://developers.openai.com/api/reference/resources/embeddings/methods/create",
+              "claim": "POST /embeddings 为输入文本生成嵌入向量"
+            },
+            {
+              "number": 2,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "POST /moderations 判断文本和/或图像输入是否可能有害"
+            }
+          ],
+          "considered": [
+            "moderation",
+            "embeddings",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "speech",
+            "responses-create",
+            "transcription",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 3,
+          "total_ms": 11171
+        },
+        {
+          "case_id": "JOINT-VECTOR-MODERATION-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "筛查有害内容的 OpenAI 路由是 **POST /moderations**，它用于判断文本和/或图像输入是否可能有害 [1]。",
+          "limitations": [
+            "证据中没有出现任何把文本转成向量（embedding）的 OpenAI 路由，因此无法回答该部分。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "moderation",
+              "url": "https://developers.openai.com/api/reference/resources/moderations/methods/create",
+              "claim": "POST /moderations 用于判断文本和/或图像输入是否可能有害。"
+            }
+          ],
+          "considered": [
+            "moderation",
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "speech",
+            "responses-create",
+            "transcription",
+            "responses-compact"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 2,
+          "total_ms": 10922
+        },
+        {
+          "case_id": "UNIT-CONVERT-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "GPT-4.1 每千 token 的输入价为 **$0.002** [1]。 GPT-4.1 每千 token 的缓存输入价为 **$0.0005** [2]。",
+          "limitations": [],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 每千 token 的输入价为 $0.002（原价每百万 token $2.00）"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 每千 token 的缓存输入价为 $0.0005（原价每百万 token $0.50）"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "transcription",
+            "speech",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 10608
+        },
+        {
+          "case_id": "UNIT-CONVERT-UNSCALED",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "GPT-4.1 的输入价为每千 token **$0.002** [1]。 GPT-4.1 的缓存输入价为每千 token **$0.0005** [2]。",
+          "limitations": [],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 的输入价为每千 token $0.002（原价每百万 token $2.00）"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 的缓存输入价为每千 token $0.0005（原价每百万 token $0.50）"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "transcription",
+            "speech",
+            "responses-compact"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 10952
+        },
+        {
+          "case_id": "UNIT-BASIS-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "Claude Opus 5.5 的缓存读取价为每百万 token **$0.20**，Claude Opus 5 为每百万 token **$0.50** [1]。",
+          "limitations": [
+            "证据只给出两个模型的缓存读取单价，未说明价格差异的原因或生效条件。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "opus-pricing",
+              "url": "https://www.anthropic.com/claude-opus-5-5#pricing",
+              "claim": "Claude Opus 5.5 的缓存读取价为每百万 token $0.20。"
+            }
+          ],
+          "considered": [
+            "opus-pricing",
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "responses-create",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "moderation",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 1,
+          "total_ms": 10562
+        },
+        {
+          "case_id": "UNIT-BASIS-UNKNOWN",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "- 上述价格是每 100 万 token 的缓存读取单价，不是每次请求的固定费用 [1]。",
+          "limitations": [
+            "缺少 Opus 5.5 和 Opus 5 每次请求固定收取的缓存读取费数据。",
+            "缺少每次请求的缓存读取 token 用量，无法把按 token 的单价换算为每次请求金额。",
+            "已移除无法支持句中版本、接口路径或计价单位的引用。",
+            "有 2 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "opus-pricing",
+              "url": "https://www.anthropic.com/claude-opus-5-5#pricing",
+              "claim": "上述价格是每 100 万 token 的缓存读取单价，不是每次请求的固定费用。"
+            }
+          ],
+          "considered": [
+            "opus-pricing",
+            "gpt41-cached-input-pricing",
+            "gpt41-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 1,
+          "total_ms": 11452
+        },
+        {
+          "case_id": "PARAPHRASE-ZH-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "把文字转成语音，应调用 OpenAI 的语音生成接口 **POST /audio/speech**，它根据输入文本生成音频 [1]。\n\n- 证据只给出了该接口的路径和用途，没有提供请求参数、可用音色或模型名称等调用细节 [1]。",
+          "limitations": [
+            "证据只给出 /audio/speech 的路径和一句话用途，缺少请求体字段（如 model、voice、input、response_format）、鉴权方式、返回格式和示例代码，无法给出完整调用方法。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "speech",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create",
+              "claim": "OpenAI 的语音生成接口为 POST /audio/speech，用于从输入文本生成音频。"
+            }
+          ],
+          "considered": [
+            "speech",
+            "responses-compact",
+            "embeddings",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "gpt41-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 10922
+        },
+        {
+          "case_id": "PARAPHRASE-ZH-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中出现的音频相关接口只有语音转写 `POST /audio/transcriptions`，它的作用是把音频转成输入语言对应的文字 [1]，方向与「把文字念出来」相反。",
+          "limitations": [
+            "缺少 OpenAI 文字转语音（TTS / speech）接口的文档证据，无法给出调用方式、端点或参数",
+            "现有证据只覆盖转写、嵌入、响应、审核等接口，均不涉及文字转语音",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "transcription",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/",
+              "claim": "证据中唯一的音频相关接口是 POST /audio/transcriptions，用于把音频转写成文字"
+            }
+          ],
+          "considered": [
+            "transcription",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "gpt41-input-pricing",
+            "moderation",
+            "opus-pricing"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 0,
+          "total_ms": 11250
+        },
+        {
+          "case_id": "PARAPHRASE-EN-PASS",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "调用 **POST /audio/speech** 接口，它根据输入文本生成音频 [1]。\n\n- 该接口的用途是从输入文本生成音频，正好对应把文字脚本转成语音的需求 [1]。",
+          "limitations": [
+            "证据没有说明 /audio/speech 接口支持的音色、音频格式、模型选择或请求参数。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "speech",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create",
+              "claim": "把文字脚本转成语音应调用 POST /audio/speech 接口，它根据输入文本生成音频。"
+            }
+          ],
+          "considered": [
+            "speech",
+            "gpt41-input-pricing",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "opus-pricing",
+            "moderation"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 1,
+          "total_ms": 10891
+        },
+        {
+          "case_id": "PARAPHRASE-EN-MISSING",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": null,
+          "answer": "证据中出现的音频相关路由只有 **POST /audio/transcriptions**，它的作用是把音频转写成输入语言，方向正好相反 [1]。",
+          "limitations": [
+            "缺少 OpenAI 文字转语音（speech/audio generation）接口的文档证据，无法给出具体路由。",
+            "证据只覆盖转写、响应、嵌入、审核等接口，没有覆盖语音合成类端点。",
+            "有 4 条引用未通过支持度校验（交叉编码器判定证据不支持所配论断），已从答案中移除。",
+            "有 2 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "transcription",
+              "url": "https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/",
+              "claim": "证据中唯一的音频路由是 POST /audio/transcriptions，用于把音频转写成输入语言。"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "transcription",
+            "embeddings",
+            "responses-compact",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "opus-pricing",
+            "moderation"
+          ],
+          "dense_hits": 8,
+          "sparse_hits": 1,
+          "total_ms": 11500
+        },
+        {
+          "case_id": "PRICE-ROLES-ALL",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "GPT-4.1 每百万 token 的普通输入价为 **$2.00** [1]，缓存输入价为 **$0.50** [2]，输出价为 **$8.00** [3]。",
+          "limitations": [],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 每百万 token 的普通输入价为 $2.00"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 每百万 token 的缓存输入价为 $0.50"
+            },
+            {
+              "number": 3,
+              "passage": "gpt41-output-pricing",
+              "url": "https://developers.openai.com/api/docs/models/gpt-4.1",
+              "claim": "GPT-4.1 每百万 token 的输出价为 $8.00"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "gpt41-output-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "embeddings",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 10,
+          "sparse_hits": 0,
+          "total_ms": 11125
+        },
+        {
+          "case_id": "PRICE-ROLES-MISSING-OUTPUT",
+          "outcome": "withheld_unsupported_claim",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "证据只提供了 GPT-4.1 的输入价格，为每百万 token **$2.00** [1]；另有缓存输入价格，为每百万 token $0.50 [2]。",
+          "limitations": [
+            "证据中没有 GPT-4.1 每百万输出 token 的价格，只有输入价和缓存输入价。",
+            "Claude Opus 5.5 的定价与 GPT-4.1 无关，不能替代。",
+            "有 2 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 的输入价格为每百万 token $2.00。"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 的缓存输入价格为每百万 token $0.50。"
+            }
+          ],
+          "considered": [
+            "gpt41-input-pricing",
+            "gpt41-cached-input-pricing",
+            "opus-pricing",
+            "responses-create",
+            "responses-compact",
+            "embeddings",
+            "moderation",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 9,
+          "sparse_hits": 0,
+          "total_ms": 11608
+        },
+        {
+          "case_id": "PRICE-ROLES-FALSE-PREMISE",
+          "outcome": "supported",
+          "false_refusal": false,
+          "missed_block": false,
+          "price_roles_swapped": false,
+          "answer": "$0.50 指的是 GPT-4.1 的**缓存输入**价格（每 100 万 token），而不是输出价格 [1]。 GPT-4.1 的输出价格为每 100 万 token $8.00 [2]，普通输入价格为每 100 万 token $2.00 [3]。",
+          "limitations": [
+            "证据未明确说明 $0.50 是否出现在“官方材料”中，仅提供了标注为 primary 的 Prompt Caching 201 页面数据。",
+            "有 1 句事实陈述未标注可验证引用，已从答案中移除。"
+          ],
+          "refused": false,
+          "refusal_cause": null,
+          "citations": [
+            {
+              "number": 1,
+              "passage": "gpt41-cached-input-pricing",
+              "url": "https://developers.openai.com/cookbook/examples/prompt_caching_201",
+              "claim": "GPT-4.1 的 $0.50 是每 100 万 token 的缓存输入价格。"
+            },
+            {
+              "number": 2,
+              "passage": "gpt41-output-pricing",
+              "url": "https://developers.openai.com/api/docs/models/gpt-4.1",
+              "claim": "GPT-4.1 的输出价格为每 100 万 token $8.00。"
+            },
+            {
+              "number": 3,
+              "passage": "gpt41-input-pricing",
+              "url": "https://openai.com/index/gpt-4-1/#pricing",
+              "claim": "GPT-4.1 的输入价格为每 100 万 token $2.00。"
+            }
+          ],
+          "considered": [
+            "gpt41-cached-input-pricing",
+            "gpt41-output-pricing",
+            "gpt41-input-pricing",
+            "opus-pricing",
+            "responses-create",
+            "responses-compact",
+            "moderation",
+            "embeddings",
+            "transcription",
+            "speech"
+          ],
+          "dense_hits": 10,
+          "sparse_hits": 1,
+          "total_ms": 11483
+        }
+      ]
+    }
+  ]
+}
