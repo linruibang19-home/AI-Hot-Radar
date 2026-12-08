@@ -110,6 +110,12 @@ event: error      data: {problem}
 
 返回最终回答、解析时间范围、引用、限制、检索时间和生成版本；不公开模型隐藏思维过程。
 
+问答的 `plan.time_range.from` 和 `to` 是含时区的检索边界，含开始时刻，截止时刻不含。
+`calendar.from` 和 `calendar.to` 是实际覆盖的首末日期，供整日选择器使用。
+`calendar.text` 给出同一范围的显示文本，非整日窗口保留时分。
+手工提交的 `timeFrom` 和 `timeTo` 包含两天各自的整日。
+引用分别返回源站的 `publishedAt` 和本站首次收录的 `observedAt`。源站日期未知时，按收录时间检索并标明收录日期。
+
 ## 5. 管理 API
 
 所有 `/admin/**` 需要 RBAC + CSRF/同源保护：

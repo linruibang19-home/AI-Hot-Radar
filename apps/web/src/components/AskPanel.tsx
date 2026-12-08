@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
-import { formatDate } from "@/lib/datetime";
+import { dayKey, formatDate } from "@/lib/datetime";
 import { queryTypeLabel } from "@/lib/query-type-label";
 
 /**
@@ -34,6 +34,7 @@ interface Citation {
   sourceName: string;
   url: string;
   publishedAt: string | null;
+  observedAt?: string | null;
   sourceTier: string;
   storySlug: string | null;
   independentSources: number;
@@ -52,6 +53,14 @@ interface Considered {
   sourceName: string;
   sourceTier: string;
   publishedAt: string | null;
+  observedAt?: string | null;
+}
+
+function evidenceDate(row: Pick<Citation, "publishedAt" | "observedAt">): string {
+  const published = dayKey(row.publishedAt);
+  if (published) return ` · 发布 ${published}`;
+  const observed = dayKey(row.observedAt);
+  return observed ? ` · 收录 ${observed}` : "";
 }
 
 export interface AnswerPayload {
@@ -66,7 +75,11 @@ export interface AnswerPayload {
   considered: Considered[];
   plan?: {
     query_type?: string;
-    time_range?: { label?: string; from?: string; to?: string } | null;
+    asked_at?: string;
+    freshness_required?: boolean;
+    time_range?: {
+      calendar?: { from: string; to: string; text: string; wholeDays: boolean };
+    } | null;
   } | null;
   /** Most citations failed the support check. Reported, never a refusal. */
   weakRetrieval?: boolean;
@@ -348,7 +361,7 @@ function renderWithCitations(
           <span className="cite-pop-title">{citation.title}</span>
           <span className="cite-pop-meta">
             {citation.sourceName}
-            {citation.publishedAt && ` · ${formatDate(citation.publishedAt)}`}
+            {evidenceDate(citation)}
           </span>
           {citation.excerpt && (
             <span className="cite-pop-excerpt">{citation.excerpt}</span>
@@ -511,10 +524,10 @@ function ChatTurn({
                   {queryTypeLabel(turn.plan.query_type)}
                 </span>
               )}
-              {turn.plan.time_range?.from && turn.plan.time_range?.to ? (
-                <span className="ask-plan-chip">
-                  {formatDate(turn.plan.time_range.from)} –{" "}
-                  {formatDate(turn.plan.time_range.to)}
+              {turn.plan.time_range ? (
+                <span className="ask-plan-chip ask-plan-range">
+                  {turn.plan.freshness_required === false && "时间参考 "}
+                  {turn.plan.time_range.calendar?.text ?? "时间范围未知"}
                 </span>
               ) : (
                 <span className="ask-plan-chip">全部时间</span>
@@ -573,8 +586,7 @@ function ChatTurn({
                         <a href={`/items/${row.itemId}`}>{row.title}</a>
                         <span className="ask-source-meta">
                           {row.sourceName}
-                          {row.publishedAt &&
-                            ` · ${formatDate(row.publishedAt)}`}
+                          {evidenceDate(row)}
                         </span>
                       </li>
                     ))}
@@ -672,8 +684,7 @@ function ChatTurn({
                         </div>
                         <div className="ask-source-meta">
                           {citation.sourceName}
-                          {citation.publishedAt &&
-                            ` · ${formatDate(citation.publishedAt)}`}
+                          {evidenceDate(citation)}
                           {" · "}
                           <a
                             href={citation.url}
@@ -1017,6 +1028,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
 
   const empty = turns.length === 0 && !pending && !error;
   const retry = error?.retry;
+  const latestCalendar = turns.at(-1)?.plan?.time_range?.calendar;
+  const dateFrom = readerWindow?.from ?? latestCalendar?.from ?? "";
+  const dateTo = readerWindow?.to ?? latestCalendar?.to ?? "";
   // Threads other than the open one. The open one is rendered in full above;
   // listing it again would offer the reader a link to where they already are.
   const otherThreads = threads.filter(
@@ -1107,17 +1121,12 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                       从
                       <input
                         type="date"
-                        value={
-                          readerWindow?.from ??
-                          (turn.plan?.time_range?.from ?? "").slice(0, 10)
-                        }
+                        value={dateFrom}
                         onChange={(event) =>
-                          setReaderWindow((prev) => ({
+                          setReaderWindow({
                             from: event.target.value,
-                            to:
-                              prev?.to ??
-                              (turn.plan?.time_range?.to ?? "").slice(0, 10),
-                          }))
+                            to: dateTo,
+                          })
                         }
                       />
                     </label>
@@ -1125,33 +1134,22 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                       到
                       <input
                         type="date"
-                        value={
-                          readerWindow?.to ??
-                          (turn.plan?.time_range?.to ?? "").slice(0, 10)
-                        }
+                        value={dateTo}
                         onChange={(event) =>
-                          setReaderWindow((prev) => ({
-                            from:
-                              prev?.from ??
-                              (turn.plan?.time_range?.from ?? "").slice(0, 10),
+                          setReaderWindow({
+                            from: dateFrom,
                             to: event.target.value,
-                          }))
+                          })
                         }
                       />
                     </label>
                     <button
                       type="button"
                       className="ask-window-apply"
-                      disabled={
-                        loading || !readerWindow?.from || !readerWindow?.to
-                      }
-                      onClick={() => {
-                        if (readerWindow?.from && readerWindow?.to) {
-                          void ask(turn.question ?? "", readerWindow);
-                        }
-                      }}
+                      disabled={loading || !readerWindow || !dateFrom || !dateTo || dateFrom > dateTo}
+                      onClick={() => void ask(turn.question ?? "", { from: dateFrom, to: dateTo })}
                     >
-                      用这个范围重问
+                      {latestCalendar?.wholeDays === false ? "按整日重问" : "用这个范围重问"}
                     </button>
                   </div>
                 </details>

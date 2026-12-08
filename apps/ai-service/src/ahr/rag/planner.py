@@ -50,6 +50,25 @@ class TimeRange:
     explicit: bool = False
     label: str = ""
 
+    def calendar(self) -> dict[str, str | bool]:
+        """Describe this half-open interval in the planner's calendar."""
+        start = self.start if self.start.tzinfo else self.start.replace(tzinfo=DISPLAY_TIMEZONE)
+        end = self.end if self.end.tzinfo else self.end.replace(tzinfo=DISPLAY_TIMEZONE)
+        start, end = start.astimezone(DISPLAY_TIMEZONE), end.astimezone(DISPLAY_TIMEZONE)
+        first_day = start.date()
+        last_day = (end - timedelta(microseconds=1)).date()
+        whole_days = start.time() == end.time() == time.min
+        if whole_days:
+            text = str(first_day) if first_day == last_day else f"{first_day} 至 {last_day}"
+        else:
+            text = f"{start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}（截止时刻不含）"
+        return {
+            "from": first_day.isoformat(),
+            "to": last_day.isoformat(),
+            "text": text,
+            "wholeDays": whole_days,
+        }
+
     def as_dict(self) -> dict[str, object]:
         return {
             "from": self.start.isoformat(),
@@ -58,6 +77,7 @@ class TimeRange:
             "timezone": str(DISPLAY_TIMEZONE),
             "explicit": self.explicit,
             "label": self.label,
+            "calendar": self.calendar(),
         }
 
 

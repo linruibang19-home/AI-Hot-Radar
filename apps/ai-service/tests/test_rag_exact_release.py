@@ -87,6 +87,7 @@ def replay() -> tuple[MagicMock, list[ChunkHit]]:
             release.url,
             None,
             1,
+            ASKED_AT,
         )
         for hit, release in zip(hits, REPLAY, strict=True)
     }

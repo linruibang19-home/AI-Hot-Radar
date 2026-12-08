@@ -15,8 +15,12 @@ conversation rather than a feature that happened to be running:
 from __future__ import annotations
 
 import inspect
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 from ahr.rag import api, service
+from ahr.rag.planner import plan
 from ahr.rag.service import load_recent_threads
 
 
@@ -66,16 +70,35 @@ def test_a_cached_answer_joins_the_thread_it_was_asked_in() -> None:
     assert "await _extend_thread(cached" in branch
 
 
-def test_a_replayed_answer_is_shown_as_this_readers_question() -> None:
-    """A semantic near-match is a *different* question — 0.97 similar, not
-    identical. Replaying it under the original's wording would show the reader a
-    sentence they never typed as their own, and `load_turns` reads exactly that
-    field to build the next rewrite's transcript."""
-    source = inspect.getsource(service.answer_question)
-    branch = source[source.index("if cached is not None:") :]
+async def test_a_replay_keeps_this_readers_question_and_time(monkeypatch) -> None:
+    stored_at = datetime(2026, 12, 8, 1, tzinfo=UTC)
+    asked_at = datetime(2026, 12, 8, 2, tzinfo=UTC)
+    original = "OpenAI 上个月发布了什么？"
+    question = "上个月 OpenAI 有哪些更新？"
+    stored_plan = plan(original, asked_at=stored_at)
+    cached = service.Answer(original, "缓存的回答", [], asked_at=stored_at, plan=stored_plan)
+    monkeypatch.setattr(service.psycopg, "connect", Mock(return_value=MagicMock()))
+    monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(database_url="fixture"))
+    monkeypatch.setattr(
+        service,
+        "_from_cache",
+        AsyncMock(return_value=(cached, service._CacheState(key="test", fingerprint="test"))),
+    )
+    answer = await service.answer_question(
+        question,
+        embedder=Mock(),
+        reranker=None,
+        llm=Mock(),
+        asked_at=asked_at,
+        persist=False,
+    )
 
-    assert "cached.question = asked" in branch
-    assert "replace(cached.plan, question=question)" in branch
+    assert answer.question == question
+    assert answer.as_dict()["askedAt"] == asked_at.isoformat()
+    assert answer.plan is not None
+    assert answer.plan.question == question
+    assert answer.plan.asked_at == asked_at
+    assert answer.plan.time_range == stored_plan.time_range
 
 
 def test_the_replayed_answers_own_permalink_stays_reachable() -> None:
