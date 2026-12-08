@@ -36,7 +36,7 @@ def test_the_cause_is_decided_by_what_each_stage_actually_removed() -> None:
     wrote nothing" from "everything it wrote was deleted"."""
     block = _refusal_block()
     assert "uncited_dropped and not text" in block
-    assert "weak and not citations" in block
+    assert "if all_citations_unsupported" in block
 
 
 def test_the_other_refusal_exits_are_labelled_too() -> None:
