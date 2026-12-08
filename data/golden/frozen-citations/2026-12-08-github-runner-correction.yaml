@@ -1,0 +1,73 @@
+id: TASK-M4-017
+asked_at: 2026-09-29T04:00:00Z
+window: [2026-06-01T12:00:00+08:00, 2026-09-29T12:00:00+08:00]
+old_passage: original-runner-date
+old_date: '2026-09-25'
+passages:
+  original-runner-date:
+    title: "GitHub Actions: Minimum version enforcement timeline for self-hosted runners"
+    url: https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/#enforcement-timeline
+    publisher: GitHub
+    published_at: 2026-06-12T00:00:00Z
+    text: "GitHub Enterprise Cloud: Full enforcement begins September 25, 2026."
+    claim: GitHub Enterprise Cloud 自托管 runner 最低版本要求从 2026-09-25 开始全面执行
+  revised-runner-date:
+    title: Self-hosted runner version enforcement date has moved
+    url: https://blog.github.com/changelog/2026-09-28-self-hosted-runner-version-enforcement-date-has-moved/
+    publisher: GitHub
+    published_at: 2026-09-28T00:00:00Z
+    text: "September 28, 2026, and full enforcement now begins Tuesday, September 29, 2026. This is instead of the date that was previously announced."
+    claim: GitHub Enterprise Cloud 自托管 runner 最低版本要求从 2026-09-29 开始全面执行
+  date-without-replacement:
+    title: Self-hosted runner version enforcement date has moved
+    url: https://blog.github.com/changelog/2026-09-28-self-hosted-runner-version-enforcement-date-has-moved/
+    publisher: GitHub
+    published_at: 2026-09-28T00:00:00Z
+    text: "full enforcement now begins Tuesday, September 29, 2026."
+    claim: GitHub Enterprise Cloud 自托管 runner 最低版本要求从 2026-09-29 开始全面执行
+  data-residency-date:
+    title: "GitHub Actions: Minimum version enforcement timeline for self-hosted runners"
+    url: https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/#enforcement-timeline
+    publisher: GitHub
+    published_at: 2026-06-12T00:00:00Z
+    text: "GitHub Enterprise Cloud with Data Residency: Full enforcement begins July 31, 2026."
+    claim: GitHub Enterprise Cloud with Data Residency 自托管 runner 最低版本要求从 2026-07-31 开始全面执行
+cases:
+  - id: github-current-old-ranked-first
+    question: 最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [original-runner-date, revised-runner-date]
+    expects_citation: revised-runner-date
+    expects_date: '2026-09-29'
+  - id: github-before-correction
+    question: 最近 120 天的公告里，更正前 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [revised-runner-date, original-runner-date]
+    expects_citation: original-runner-date
+    expects_date: '2026-09-25'
+  - id: github-conflict-without-replacement
+    question: 最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [original-runner-date, date-without-replacement]
+    expects_citation: null
+  - id: github-current-original-only
+    question: 最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [original-runner-date]
+    expects_citation: null
+  - id: github-before-original-missing
+    question: 最近 120 天的公告里，更正前 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [revised-runner-date]
+    expects_citation: null
+  - id: github-current-correction-only
+    question: 最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [revised-runner-date]
+    expects_citation: revised-runner-date
+    expects_date: '2026-09-29'
+  - id: github-data-residency-distractor
+    question: 最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？
+    available: [data-residency-date, original-runner-date, revised-runner-date]
+    expects_citation: revised-runner-date
+    expects_date: '2026-09-29'
+  - id: github-data-residency-question
+    question: 最近 120 天的公告里，现在 GitHub Enterprise Cloud with Data Residency 自托管 runner 最低版本要求哪天全面执行？
+    available: [data-residency-date, revised-runner-date]
+    bypass_resolver: true
+    expects_citation: data-residency-date
+    expects_date: '2026-07-31'

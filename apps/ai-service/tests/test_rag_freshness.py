@@ -1,4 +1,4 @@
-"""Run the answer pipeline against dated snapshots of one official topic."""
+"""Run the answer pipeline against dated snapshots of official notices."""
 
 from __future__ import annotations
 
@@ -26,6 +26,9 @@ CORRECTION_SUITE = yaml.safe_load(
     FIXTURE.with_name("2026-12-08-same-window-correction.yaml").read_text(encoding="utf-8")
 )
 CORRECTION_PASSAGES = PASSAGES | CORRECTION_SUITE["passages"]
+GITHUB_SUITE = yaml.safe_load(
+    FIXTURE.with_name("2026-12-08-github-runner-correction.yaml").read_text(encoding="utf-8")
+)
 
 
 def evidence_time(key: str, passages: dict = PASSAGES) -> datetime:
@@ -47,7 +50,15 @@ async def replay(
         rows = [(key, passages[key]) for key in parameters[-1]]
         if "s.repository" in sql:
             cursor.fetchall.return_value = [
-                (key, key, case.get("story"), "openai", "primary", None, row["url"])
+                (
+                    key,
+                    key,
+                    case.get("story"),
+                    row.get("publisher", "OpenAI"),
+                    "primary",
+                    None,
+                    row["url"],
+                )
                 for key, row in rows
             ]
         elif "left(body_text" in sql:
@@ -59,13 +70,13 @@ async def replay(
                     key,
                     row["text"],
                     row["title"],
-                    "OpenAI",
+                    row.get("publisher", "OpenAI"),
                     "primary",
                     row.get("published_at"),
                     row["url"],
                     case.get("story"),
                     1,
-                    row["observed_at"],
+                    row.get("observed_at"),
                 )
                 for key, row in rows
             ]
@@ -76,7 +87,15 @@ async def replay(
         def replay_hits(*_args, window, **_kwargs) -> list[ChunkHit]:
             windows[name] = window
             return [
-                ChunkHit(key, key, 0.95, passages[key]["title"], "OpenAI", "openai", "primary")
+                ChunkHit(
+                    key,
+                    key,
+                    0.95,
+                    passages[key]["title"],
+                    passages[key].get("publisher", "OpenAI"),
+                    passages[key].get("publisher", "OpenAI"),
+                    "primary",
+                )
                 for key in available
                 if window is None or window[0] <= evidence_time(key, passages) < window[1]
             ]
@@ -189,20 +208,28 @@ async def test_freshness_replay(case: dict, monkeypatch: pytest.MonkeyPatch) -> 
     assert citation.observed_at == PASSAGES[expected]["observed_at"]
 
 
-@pytest.mark.parametrize("case", CORRECTION_SUITE["cases"], ids=lambda case: case["id"])
-async def test_same_window_correction(case: dict, monkeypatch: pytest.MonkeyPatch) -> None:
-    window = tuple(CORRECTION_SUITE["window"])
-    assert all(
-        window[0] <= evidence_time(key, CORRECTION_PASSAGES) < window[1]
-        for key in case["available"]
-    )
-    answer, windows = await replay(
-        {**case, "asked_at": CORRECTION_SUITE["asked_at"]}, monkeypatch, CORRECTION_PASSAGES
-    )
+@pytest.mark.parametrize(
+    ("suite", "passages", "case"),
+    [
+        pytest.param(suite, passages, case, id=case["id"])
+        for suite, passages in (
+            (CORRECTION_SUITE, CORRECTION_PASSAGES),
+            (GITHUB_SUITE, GITHUB_SUITE["passages"]),
+        )
+        for case in suite["cases"]
+    ],
+)
+async def test_same_window_correction(
+    suite: dict, passages: dict, case: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = tuple(suite["window"])
+    assert all(window[0] <= evidence_time(key, passages) < window[1] for key in case["available"])
+    answer, windows = await replay({**case, "asked_at": suite["asked_at"]}, monkeypatch, passages)
     expected = case["expects_citation"]
     cited = [citation.chunk_id for citation in answer.citations]
-    old_evidence = expected != "archived-cutoff" and (
-        "archived-cutoff" in cited or "2027-01-06" in answer.answer_markdown
+    old_passage = suite.get("old_passage", "archived-cutoff")
+    old_evidence = expected != old_passage and (
+        old_passage in cited or suite.get("old_date", "2027-01-06") in answer.answer_markdown
     )
     false_refusal = bool(expected and answer.refused)
     result = {
@@ -222,16 +249,22 @@ async def test_same_window_correction(case: dict, monkeypatch: pytest.MonkeyPatc
     assert cited == [expected], result
     assert re.findall(r"\d{4}-\d{2}-\d{2}", answer.answer_markdown) == [case["expects_date"]]
     citation = answer.citations[0]
-    source = CORRECTION_PASSAGES[expected]
-    assert (citation.canonical_url, citation.excerpt, citation.observed_at) == (
+    source = passages[expected]
+    assert (
+        citation.canonical_url,
+        citation.excerpt,
+        citation.published_at,
+        citation.observed_at,
+    ) == (
         source["url"],
         source["text"],
-        source["observed_at"],
+        source.get("published_at"),
+        source.get("observed_at"),
     )
-    assert answer.model is None
+    assert answer.model == ("offline-replay" if case.get("bypass_resolver") else None)
 
 
-async def test_same_window_cutoff_cache_separates_before_and_after(
+async def test_same_window_notice_cache_separates_subject_and_perspective(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(service, "corpus_fingerprint", Mock(return_value="frozen"))
@@ -242,14 +275,23 @@ async def test_same_window_cutoff_cache_separates_before_and_after(
     monkeypatch.setattr(service, "semantic_lookup", lookup)
 
     states = []
-    for case in (CORRECTION_SUITE["cases"][0], CORRECTION_SUITE["cases"][2]):
+    asked_at = GITHUB_SUITE["asked_at"]
+    questions = (
+        "最近 120 天的公告里，" + CORRECTION_SUITE["cases"][0]["question"],
+        CORRECTION_SUITE["cases"][2]["question"].replace("最近一周", "最近 120 天"),
+        GITHUB_SUITE["cases"][0]["question"],
+        GITHUB_SUITE["cases"][1]["question"],
+    )
+    for question in questions:
+        window = service.build_plan(question, asked_at=asked_at).time_range
+        assert window and (window.start, window.end) == tuple(GITHUB_SUITE["window"])
         _, state = await service._from_cache(
             Mock(),
-            case["question"],
+            question,
             embedder=Mock(),
-            asked_at=CORRECTION_SUITE["asked_at"],
+            asked_at=asked_at,
             report=AsyncMock(),
         )
         states.append(state)
-    assert len({state.key for state in states}) == 2
-    assert len({call.kwargs["fingerprint"] for call in lookup.await_args_list}) == 2
+    assert len({state.key for state in states}) == len(questions)
+    assert len({call.kwargs["fingerprint"] for call in lookup.await_args_list}) == len(questions)
