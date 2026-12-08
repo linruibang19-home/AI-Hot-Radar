@@ -191,7 +191,7 @@ def seed(
                 discovery_url, content_access, verification, config_version)
                VALUES (%s, %s, 'Frozen evaluation', 'documentation', 'global', 'primary',
                        'P1', 'docs_changelog', %s, 'official', 'verified', 'frozen-eval')""",
-            (source, title, url),
+            (source, passage.get("publisher", title), url),
         )
         connection.execute(
             """INSERT INTO content_item
@@ -205,7 +205,7 @@ def seed(
                 checksum(url),
                 title,
                 passage.get("published_at"),
-                asked_at - timedelta(seconds=1),
+                passage.get("observed_at", asked_at - timedelta(seconds=1)),
                 revision,
             ),
         )
