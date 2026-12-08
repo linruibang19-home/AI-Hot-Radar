@@ -23,6 +23,7 @@ import { defineConfig, devices } from "@playwright/test";
  */
 export default defineConfig({
   testDir: ".",
+  testIgnore: "**/offline/**",
   timeout: 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

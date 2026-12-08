@@ -99,7 +99,7 @@ describe("what the reader is shown about the conversation", () => {
     expect([...SOURCE.matchAll(/onClick=\{startFresh\}/g)]).toHaveLength(1);
     // Disabled when there is nothing to clear, never removed: a control that
     // disappears when idle is one that cannot be found when it is needed.
-    expect(SOURCE).toMatch(/disabled=\{turns\.length === 0 && !pending\}/);
+    expect(SOURCE).toMatch(/disabled=\{turns\.length === 0 && !pending && !error\}/);
   });
 
   it("keeps the thread for one sitting, not indefinitely", () => {

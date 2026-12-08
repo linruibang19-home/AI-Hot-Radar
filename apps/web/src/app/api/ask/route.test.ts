@@ -17,11 +17,13 @@ import { POST } from "./route";
  * is the thing that needs the test.
  */
 
-function ask(headers: Record<string, string> = {}) {
-  return new Request("http://web:3000/api/ask", {
+function ask(headers: Record<string, string> = {}, signal?: AbortSignal) {
+  const url = `http://web:3000/api/ask${signal ? "?stream=1" : ""}`;
+  return new Request(url, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({ question: "最近有什么新模型？" }),
+    signal,
   });
 }
 
@@ -45,6 +47,26 @@ function sentHeaders(spy: { mock: { calls: unknown[] } }): Record<string, string
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("forwards browser cancellation to the upstream stream", async () => {
+  const browser = new AbortController();
+  const upstream = vi.fn(async (_url: string, init: RequestInit) => {
+    return new Response(new ReadableStream({
+      start(stream) {
+        init.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
+      },
+    }));
+  });
+  vi.stubGlobal("fetch", upstream);
+
+  const response = await POST(ask({}, browser.signal));
+  const reader = response.body!.getReader();
+  const pending = reader.read();
+  browser.abort();
+
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(upstream.mock.calls[0][1].signal?.aborted).toBe(true);
 });
 
 describe("the ask relay carries the caller's address", () => {
