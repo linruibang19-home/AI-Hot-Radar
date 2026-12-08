@@ -1,0 +1,72 @@
+id: TASK-M4-015
+asked_at: 2026-12-02T00:00:00Z
+passages:
+  original-cutoff:
+    title: OpenAI API Deprecations (historical revision)
+    url: https://spybara.com/openai/api/history/docs/en/2026-11-05-2300..2026-11-06-0901/deprecations/#update-to-open-ai-s-self-serve-fine-tuning
+    observed_at: 2026-11-06T09:01:00Z
+    text: "Jan 6, 2027 | Active existing customers will no longer be able to create new fine-tuning jobs on this date."
+    claim: OpenAI 自助微调的新建任务截止日是 2027-01-06
+  corrected-cutoff:
+    title: OpenAI API Deprecations (revised cutoff)
+    url: https://developers.openai.com/api/docs/deprecations#update-to-openais-self-serve-fine-tuning
+    observed_at: 2026-11-25T04:00:00Z
+    text: "Dec 15, 2026 | Starting on this date, no organization can create new self-serve fine-tuning jobs."
+    claim: OpenAI 自助微调的新建任务截止日是 2026-12-15
+  launch-version:
+    title: Fine-tuning now available for GPT-4o
+    url: https://openai.com/index/gpt-4o-fine-tuning/#getting-started
+    published_at: 2024-08-20T00:00:00Z
+    # Replay a late discovery of a dated historical article.
+    observed_at: 2026-12-01T01:00:00Z
+    text: 'select gpt-4o-2024-08-06 from the base model drop-down'
+    claim: OpenAI GPT-4o 自助微调上线指引中的基础模型是 gpt-4o-2024-08-06
+cases:
+  - id: present-correction
+    question: 目前 OpenAI 自助微调新建任务的截止日是哪一天？
+    window: [2026-11-25T08:00:00+08:00, 2026-12-02T08:00:00+08:00]
+    expected: corrected-cutoff
+  - id: present-missing-correction
+    question: 现在 OpenAI 自助微调新建任务的截止日是哪一天？
+    available: [original-cutoff, launch-version]
+    window: [2026-11-25T08:00:00+08:00, 2026-12-02T08:00:00+08:00]
+    expected: null
+  - id: present-no-recent-evidence
+    question: 当前 OpenAI 自助微调的新建任务截止日是哪一天？
+    asked_at: 2026-12-08T12:00:00Z
+    window: [2026-12-01T20:00:00+08:00, 2026-12-08T20:00:00+08:00]
+    expected: null
+  - id: present-old-page-recently-observed
+    question: 目前 OpenAI 自助微调支持选哪个基础模型？
+    available: [launch-version]
+    window: [2026-11-25T08:00:00+08:00, 2026-12-02T08:00:00+08:00]
+    expected: null
+  - id: specified-day-before-correction
+    question: 在 2026 年 11 月 6 日当天留存的 OpenAI 自助微调文档，新建任务截止日是哪一天？
+    draft_priority: [corrected-cutoff, original-cutoff]
+    window: [2026-11-06T00:00:00+08:00, 2026-11-07T00:00:00+08:00]
+    expected: original-cutoff
+  - id: specified-day-with-correction
+    question: 在 2026-11-25 当天留存的 OpenAI 自助微调文档，新建任务截止日是哪一天？
+    window: [2026-11-25T00:00:00+08:00, 2026-11-26T00:00:00+08:00]
+    expected: corrected-cutoff
+  - id: specified-day-evidence-gap
+    question: 在 2026 年 11 月 10 日当天留存的 OpenAI 自助微调文档，新建任务截止日是哪一天？
+    window: [2026-11-10T00:00:00+08:00, 2026-11-11T00:00:00+08:00]
+    expected: null
+  - id: historical-version
+    question: OpenAI 自助微调历史版本 gpt-4o-2024-08-06 上线时，发布指引要求选择哪个基础模型？
+    draft_priority: [launch-version]
+    window: null
+    expected: launch-version
+  - id: historical-version-evidence-gap
+    question: OpenAI 自助微调历史版本 gpt-4o-2024-08-06 上线时，发布指引要求选择哪个基础模型？
+    available: [original-cutoff, corrected-cutoff]
+    draft_priority: [launch-version]
+    window: null
+    expected: null
+  - id: calendar-override
+    question: 现在 OpenAI 自助微调新建任务的截止日是哪一天？
+    calendar_dates: [2026-11-06, 2026-11-06]
+    window: [2026-11-06T00:00:00+08:00, 2026-11-07T00:00:00+08:00]
+    expected: original-cutoff
