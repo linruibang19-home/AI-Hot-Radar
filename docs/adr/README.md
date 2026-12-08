@@ -45,6 +45,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | 多实体追问先确定指代 | [0044](0044-resolve-multi-entity-followups-before-retrieval.md) |
 | 所有已验证引用均未达标时拒答 | [0045](0045-refuse-when-no-scored-citation-passes.md) |
 | 核对可直接验证的引用细节 | [0046](0046-check-verifiable-citation-details.md) |
+| 核对联合引用与显式计价单位 | [0047](0047-check-joint-citations-and-explicit-price-units.md) |
 
 ## 维护规则
 

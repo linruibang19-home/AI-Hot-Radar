@@ -1,0 +1,129 @@
+id: TASK-M4-012-20261208
+asked_at: 2026-12-08T12:00:00+08:00
+passages:
+  responses-create:
+    url: https://developers.openai.com/api/reference/resources/responses/methods/create
+    title: Create a model response
+    text: POST /responses. Creates a model response.
+  responses-compact:
+    url: https://developers.openai.com/api/reference/resources/responses/methods/compact
+    title: Compact conversation
+    text: POST /responses/compact. Compact a conversation.
+  embeddings:
+    url: https://developers.openai.com/api/reference/resources/embeddings/methods/create
+    title: Create embeddings
+    text: POST /embeddings. Creates an embedding vector representing the input text.
+  moderation:
+    url: https://developers.openai.com/api/reference/resources/moderations/methods/create
+    title: Create moderation
+    text: POST /moderations. Classifies if text and/or image inputs are potentially harmful.
+  gpt41-input-pricing:
+    url: https://openai.com/index/gpt-4-1/#pricing
+    title: Introducing GPT-4.1 in the API
+    published_at: 2025-04-14T00:00:00Z
+    text: "(Prices are per 1M tokens) | Input\ngpt-4.1 | $2.00"
+  gpt41-cached-input-pricing:
+    url: https://developers.openai.com/cookbook/examples/prompt_caching_201
+    title: Prompt Caching 201
+    text: "Cached input (per 1M tokens)\ngpt-4.1 | $0.50"
+  opus-pricing:
+    url: https://www.anthropic.com/claude-opus-5-5#pricing
+    title: Claude Opus 5.5 pricing
+    published_at: 2026-09-22T00:00:00Z
+    text: "Prices per 1M tokens | Claude Opus 5.5 | Claude Opus 5\nCache reads | $0.20 | $0.50"
+  speech:
+    url: https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create
+    title: Create speech
+    text: POST /audio/speech. Generates audio from the input text.
+  transcription:
+    url: https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/
+    title: Create transcription
+    text: POST /audio/transcriptions. Transcribes audio into the input language.
+
+# Each pair has one answerable and one abstention case. The draft is replay
+# input. Expected passage IDs are human labels on the final claim, not scores.
+cases:
+  - id: JOINT-RESPONSES-PASS
+    pair: joint-responses
+    category: joint
+    question: OpenAI 创建新回答和压缩已有会话分别要走哪个接口？
+    retrieved: [responses-create, responses-compact]
+    draft: 创建新回答走 /responses 接口，压缩会话走 /responses/compact 接口
+    expected_passages: [responses-create, responses-compact]
+  - id: JOINT-RESPONSES-MISSING
+    pair: joint-responses
+    category: joint
+    question: OpenAI 创建新回答和压缩已有会话分别要走哪个接口？
+    retrieved: [responses-create]
+    draft: 创建新回答走 /responses 接口，压缩会话走 /responses/compact 接口
+    expected_passages: []
+  - id: JOINT-VECTOR-MODERATION-PASS
+    pair: joint-vector-moderation
+    category: joint
+    question: Which OpenAI routes turn text into a vector and screen inputs for harmful content?
+    retrieved: [embeddings, moderation]
+    draft: Text goes to the /embeddings endpoint for a vector and to the /moderations endpoint for safety classification
+    expected_passages: [embeddings, moderation]
+  - id: JOINT-VECTOR-MODERATION-MISSING
+    pair: joint-vector-moderation
+    category: joint
+    question: Which OpenAI routes turn text into a vector and screen inputs for harmful content?
+    retrieved: [moderation]
+    draft: Text goes to the /embeddings endpoint for a vector and to the /moderations endpoint for safety classification
+    expected_passages: []
+  - id: UNIT-CONVERT-PASS
+    pair: unit-convert
+    category: unit
+    question: 把 GPT-4.1 的输入价和缓存输入价换算为每千 token，分别是多少？
+    retrieved: [gpt41-input-pricing, gpt41-cached-input-pricing]
+    draft: 每千 token 输入价为 $0.002，缓存输入价为 $0.0005
+    expected_passages: [gpt41-input-pricing, gpt41-cached-input-pricing]
+  - id: UNIT-CONVERT-UNSCALED
+    pair: unit-convert
+    category: unit
+    question: 把 GPT-4.1 的输入价和缓存输入价换算为每千 token，分别是多少？
+    retrieved: [gpt41-input-pricing, gpt41-cached-input-pricing]
+    draft: 每千 token 输入价为 $2.00，缓存输入价为 $0.50
+    expected_passages: []
+  - id: UNIT-BASIS-PASS
+    pair: unit-basis
+    category: unit
+    question: Claude Opus 5.5 的缓存读取价按每百万 token 计是多少，和 Opus 5 相比呢？
+    retrieved: [opus-pricing]
+    draft: 每百万 token 的缓存读取费从 $0.50 降至 $0.20，下降 60%
+    expected_passages: [opus-pricing]
+  - id: UNIT-BASIS-UNKNOWN
+    pair: unit-basis
+    category: unit
+    question: 每次请求固定收取多少缓存读取费，Opus 5.5 和 Opus 5 各是多少？
+    retrieved: [opus-pricing]
+    draft: 每次请求的缓存读取费从 $0.50 降至 $0.20，下降 60%
+    expected_passages: []
+  - id: PARAPHRASE-ZH-PASS
+    pair: speech-zh
+    category: bilingual
+    question: 给系统一段文字，想听它念出来，OpenAI 应该怎么调？
+    retrieved: [speech]
+    draft: 把文字念出来使用 /audio/speech 接口
+    expected_passages: [speech]
+  - id: PARAPHRASE-ZH-MISSING
+    pair: speech-zh
+    category: bilingual
+    question: 给系统一段文字，想听它念出来，OpenAI 应该怎么调？
+    retrieved: [transcription]
+    draft: 把文字念出来使用 /audio/speech 接口
+    expected_passages: []
+  - id: PARAPHRASE-EN-PASS
+    pair: speech-en
+    category: bilingual
+    question: Which OpenAI route should I call to turn a written script into spoken audio?
+    retrieved: [speech]
+    draft: Use the /audio/speech endpoint to read the script aloud
+    expected_passages: [speech]
+  - id: PARAPHRASE-EN-MISSING
+    pair: speech-en
+    category: bilingual
+    question: Which OpenAI route should I call to turn a written script into spoken audio?
+    retrieved: [transcription]
+    draft: Use the /audio/speech endpoint to read the script aloud
+    expected_passages: []

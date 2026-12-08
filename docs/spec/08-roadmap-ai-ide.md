@@ -886,6 +886,12 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 **验收**：用版本错配、同页错段和反用价格分母的固定高分草稿，与有充分原文的问答配对，分别记录
 漏拦和误拒；同页有支持段落时引用改指该段。见[回放记录](../status/evidence/rag-high-score-citation-replay.md)。
 
+### TASK-M4-012｜扩大冻结引用评测集
+
+**依据**：AHR-RAG-400 §8–§10、§14，[ADR-0047](../adr/0047-check-joint-citations-and-explicit-price-units.md)。
+**验收**：对照跨段联合证据、计价单位错配和中英文改写，核对最终正文、官方 URL 和原始段落。
+分别记录预期拒答的漏拦、可答题误拒与缺引用。见[回放记录](../status/evidence/rag-frozen-citation-suite-20261208.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：

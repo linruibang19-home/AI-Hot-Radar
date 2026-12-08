@@ -124,3 +124,8 @@ entity 与 noise 三个实验臂。最新证据见
 `expected_query_type` 不在受控词表内、`expected_time` 缺 `from`/`to` 或首尾颠倒，
 都会在加载时硬失败——一个拼错的类型名会被当成永久的 planner 失败，
 而那是标注的错不是系统的错。
+
+[`frozen-citations/`](frozen-citations/2026-12-08.yaml) 保存固定官方段落的发布回归专项。
+它用原文 URL 和段落 ID 标注跨段引用、计价单位和双语改写，在 pytest 中离线回放。
+历史 90 题和生成发布快照继续沿用原统计口径。见
+[TASK-M4-012 验收记录](../../docs/status/evidence/rag-frozen-citation-suite-20261208.md)。
