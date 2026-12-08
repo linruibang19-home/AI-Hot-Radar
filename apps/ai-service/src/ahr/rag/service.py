@@ -52,6 +52,7 @@ from ahr.rag.answer import (
     summarise_considered,
 )
 from ahr.rag.cache import (
+    ANSWER_PIPELINE_VERSION,
     answer_key,
     corpus_fingerprint,
     get_answer,
@@ -832,7 +833,8 @@ async def _from_cache(
     )
     # Both cache paths share the same scope. Semantic similarity between
     # questions cannot make two different time intervals interchangeable.
-    fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|time-v1:{scope}"
+    # The semantic index also excludes answers cached under an older gate.
+    fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|{ANSWER_PIPELINE_VERSION}|time-v1:{scope}"
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
     key = answer_key(
@@ -1340,12 +1342,8 @@ async def answer_question(
         # threshold. `AHR-QSO-700` §8 asks for zero such defects, so the
         # citation is now removed rather than displayed.
         #
-        # Removal is followed by a final sentence-level publication gate. If no
-        # grounded claim survives, the system refuses instead of publishing an
-        # uncited fact. Grounded denials are especially exposed to low support
-        # scores for structural reasons (29.41% weak against 10.22% for
-        # assertions), so `unsupported_numbers` still keeps the strongest
-        # candidate whenever one passes the bounded safety rule.
+        # Remove even the last below-threshold citation. The publication gate
+        # below turns an answer with no supported claim left into a refusal.
         step = time.monotonic()
         # Anchor selection rides the same round trip: it needs only the
         # sentences each citation backs and the siblings, and applying it waits
@@ -1367,6 +1365,7 @@ async def answer_question(
             citation.support_score = scores.get(citation.chunk_id)
 
         weak = unsupported_numbers(citations)
+        all_citations_unsupported = bool(citations) and len(weak) == len(citations)
         if weak:
             text, citations, limitations = drop_citations(text, citations, limitations, drop=weak)
             limitations.append(
@@ -1439,7 +1438,7 @@ async def answer_question(
             # at the stage which merely observed the damage.
             metrics["refusal_cause"] = (
                 "all_citations_unsupported"
-                if weak and not citations
+                if all_citations_unsupported
                 else "all_sentences_uncited"
                 if uncited_dropped and not text
                 else "model_declined"

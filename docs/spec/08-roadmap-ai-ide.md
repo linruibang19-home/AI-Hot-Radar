@@ -873,6 +873,13 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 **依据**：AHR-RAG-400 §3、§8、§10–§11，[ADR-0044](../adr/0044-resolve-multi-entity-followups-before-retrieval.md)。
 **验收**：离线回放顺序指代、显式点名、歧义澄清与指定时间缺证据。引用必须来自所选实体，澄清和拒答分别呈现。
 
+### TASK-M4-010｜弱相关证据与正确拒答的离线对照
+
+**依据**：AHR-RAG-400 §8–§10、§14，AHR-QSO-700 §8，[ADR-0045](../adr/0045-refuse-when-no-scored-citation-passes.md)。
+**验收**：同题对照官方支持段落和版本相近或同页弱相关段落，验证最终声明与引用锚点。分别记录
+可答题误拒和不支持的句子—引用对，验证未达标引用不能挽救无证据的答案。结果见
+[离线回放记录](../status/evidence/rag-evidence-abstention-replay.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：

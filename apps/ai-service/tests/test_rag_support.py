@@ -129,21 +129,14 @@ def test_a_citation_below_the_threshold_is_dropped() -> None:
 
 def test_an_unscored_citation_is_never_dropped() -> None:
     """`None` means the reranker did not answer, not that the passage failed."""
-    citations = [_citation(1, None), _citation(2, 0.9)]
-    assert support.unsupported_numbers(citations) == set()
+    citations = [_citation(1, None), _citation(2, 0.05)]
+    assert support.unsupported_numbers(citations) == {2}
 
 
-def test_the_list_is_never_emptied() -> None:
-    """Dropping the last citation would reach `check_invariants` and become a
-    refusal. Grounded denials are the answers most exposed to that — 29.41% of
-    their citations score weak — and turning one back into a dead-end refusal
-    is the regression this guard exists to prevent."""
+def test_all_low_scored_citations_are_dropped() -> None:
     citations = [_citation(1, 0.05), _citation(2, 0.20), _citation(3, 0.01)]
-    dropped = support.unsupported_numbers(citations)
 
-    assert 2 not in dropped, "the strongest citation must survive"
-    assert dropped == {1, 3}
-    assert len(citations) - len(dropped) == 1
+    assert support.unsupported_numbers(citations) == {1, 2, 3}
 
 
 def test_dropping_renumbers_the_body_so_no_marker_dangles() -> None:
