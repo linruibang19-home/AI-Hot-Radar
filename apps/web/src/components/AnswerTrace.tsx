@@ -150,37 +150,22 @@ export function LiveProgress({
 }: {
   stages: { stage: string; started?: boolean }[];
 }) {
-  const STEPS = [
-    { key: "plan", label: "理解问题" },
-    { key: "embed", label: "检索证据" },
-    { key: "rerank", label: "重排候选" },
-    { key: "generate", label: "生成回答" },
-  ];
-  // A stage that has only *started* is not done. `generate` is the whole point
-  // of the distinction: it reports at its beginning and takes 5.7s at p50, so
-  // treating any reported stage as complete draws four ticks and then leaves
-  // the reader watching a finished checklist for six seconds.
-  const done = new Set(stages.filter((s) => !s.started).map((s) => s.stage));
-  const running = stages.filter((s) => s.started).map((s) => s.stage);
+  const stage = stages.at(-1)?.stage;
+  const labels: Record<string, string> = {
+    fuse: "正在筛选原文",
+    rerank: "正在筛选原文",
+    select: "正在筛选原文",
+    parent: "正在筛选原文",
+    generate: "正在整理答案",
+    numeric_audit: "正在核对引用",
+    support: "正在核对引用",
+  };
 
   return (
-    <ol className="live-steps" aria-live="polite">
-      {STEPS.map((step, index) => {
-        const isDone = done.has(step.key);
-        const active =
-          !isDone &&
-          (running.includes(step.key) ||
-            STEPS.filter((s) => done.has(s.key)).length === index);
-        return (
-          <li
-            key={step.key}
-            className={`live-step${isDone ? " is-done" : ""}${active ? " is-active" : ""}`}
-          >
-            {step.label}
-          </li>
-        );
-      })}
-    </ol>
+    <p className="ask-progress" role="status">
+      <span aria-hidden="true" />
+      {stage ? labels[stage] ?? "正在查找原文" : "正在查找原文"}
+    </p>
   );
 }
 
@@ -236,12 +221,6 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
   // four stages made it.
   const other = Math.max(0, totalMs - named.reduce((sum, t) => sum + t.ms, 0));
 
-  // The permalink rides on the summary line rather than beside the panel.
-  // Outside it, the layout had to choose: shrink the disclosure so the link sits
-  // next to it and the candidate table loses its width, or give the disclosure
-  // the row and let the link wrap *below the whole open panel* — measured at
-  // 1572px down, a screen and a half from the control that moved it. On the
-  // line, it is in the same place in both states.
   const permalink = turn.queryId ? (
     <a
       className="ask-permalink"
@@ -263,12 +242,21 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
   return (
     <details className="funnel">
       <summary className="funnel-line">
+        <span className="funnel-more">检索详情</span>
+        <span className="funnel-aside">
+          {cached
+            ? cache?.outcome === "semantic"
+              ? "命中语义缓存"
+              : "命中缓存"
+            : totalMs
+              ? `${(totalMs / 1000).toFixed(1)}s`
+              : null}
+        </span>
+        {permalink}
+      </summary>
+
+      <div className="funnel-body">
         <span className="funnel-steps">
-          {/* The channels, stacked, before anything merges them. Collapsing
-              them into one 「召回 99」 hid the entire argument for hybrid
-              retrieval on the line most people read — and it read as though
-              recall were a single step feeding the reranker directly, which is
-              exactly what the first person to see it asked about. */}
           {channels.length > 0 && (
             <>
               <span className="funnel-fan">
@@ -309,20 +297,6 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
             引用 <b>{cited}</b>
           </span>
         </span>
-        <span className="funnel-aside">
-          {cached
-            ? cache?.outcome === "semantic"
-              ? "命中语义缓存"
-              : "命中缓存"
-            : totalMs
-              ? `${(totalMs / 1000).toFixed(1)}s`
-              : null}
-        </span>
-        <span className="funnel-more">全过程</span>
-        {permalink}
-      </summary>
-
-      <div className="funnel-body">
         {named.length > 0 && (
           <section className="funnel-part">
             <h4>耗时分布</h4>
@@ -496,14 +470,11 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
         </section>
 
         {rows.length > 0 && (
-          <section className="funnel-part">
-            <h4>
-              候选去向
-              <span className="funnel-sub">
-                {channels.length} 路各自召回 → RRF 融合 → §6 元数据调整 →
-                交叉编码器重排 → 每篇/每信源限流 → 同事件折叠 → 预算截断
-              </span>
-            </h4>
+          <details className="funnel-part funnel-candidates">
+            <summary>查看候选段落</summary>
+            <p className="funnel-sub">
+              {channels.length} 路召回 → RRF 融合 → 元数据调整 → 重排 → 去重与截断
+            </p>
             <CandidateTable rows={inEvidence} />
             {rows.length > inEvidence.length && (
               <details className="funnel-all">
@@ -517,7 +488,7 @@ export function AnswerTrace({ turn }: { turn: AnswerPayload }) {
                 </p>
               </details>
             )}
-          </section>
+          </details>
         )}
       </div>
     </details>

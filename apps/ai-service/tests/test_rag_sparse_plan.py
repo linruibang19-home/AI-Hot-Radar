@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 from ahr.rag import retrieval
 
 
@@ -33,6 +31,8 @@ class _Cursor:
         return (1000,)
 
     def fetchall(self) -> list[tuple[Any, ...]]:
+        if self.log[-1].lstrip().startswith("WITH terms AS"):
+            return [("mxfp4", 105)]
         return []
 
 
@@ -44,22 +44,26 @@ class _Connection:
         return _Cursor(self.log)
 
 
-def _main_query(monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(retrieval, "select_query_terms", lambda *a, **k: [("mxfp4", 205)])
+def _sparse_queries() -> list[str]:
     connection = _Connection()
     retrieval.sparse_search(connection, "MXFP4 量化是什么？")
-    return connection.log[-1]
+    return connection.log
 
 
-def test_the_match_is_materialised_before_any_join(monkeypatch: pytest.MonkeyPatch) -> None:
-    sql = _main_query(monkeypatch)
+def test_the_match_is_materialised_before_any_join() -> None:
+    sql = _sparse_queries()[-1]
     assert "matched AS MATERIALIZED" in sql
     match_at = sql.index("search_vector @@ to_tsquery('simple', %s)")
     assert match_at < sql.index("JOIN content_revision")
 
 
-def test_the_joins_read_from_the_materialised_match(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_joins_read_from_the_materialised_match() -> None:
     """Joining `content_chunk` again would hand the planner the old choice back."""
-    sql = _main_query(monkeypatch)
+    sql = _sparse_queries()[-1]
     assert "FROM matched ch" in sql
     assert "JOIN content_chunk" not in sql
+
+
+def test_sparse_search_counts_active_chunks_once() -> None:
+    queries = _sparse_queries()
+    assert sum(sql.startswith("SELECT count(*) FROM content_chunk") for sql in queries) == 1
