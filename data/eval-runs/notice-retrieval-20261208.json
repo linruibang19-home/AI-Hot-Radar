@@ -1,0 +1,1676 @@
+{
+  "task": "TASK-M4-018",
+  "embedding": "BAAI/bge-m3",
+  "reranker": "BAAI/bge-reranker-v2-m3",
+  "controls_sha256": "2aa00c62ad5ecbff0cf531efaa53d869f51f98f03b81d187547f07cc2e14ad28",
+  "suites": [
+    {
+      "publisher": "OpenAI",
+      "fixture_sha256": "9627ea29319fb5c89a64cf3f8964d22e85ca7daaaaeed63e3f0a6d849dc8594e",
+      "postgres": "16.10",
+      "pgvector": "0.8.2",
+      "passage_count": 11,
+      "cases": [
+        {
+          "case": "present-despite-old-ranked-first",
+          "question": "现在 OpenAI 自助微调新建任务的截止日是哪一天？",
+          "expected_citation": "official-correction",
+          "required_passages": [
+            "archived-cutoff",
+            "official-correction"
+          ],
+          "retrieved": {
+            "official-correction": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": null,
+              "fused_rank": 1,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "archived-cutoff": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 5,
+              "final_rank": 5
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 9,
+              "final_rank": 9
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 7,
+              "final_rank": 7
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 9,
+              "sparse_rank": null,
+              "fused_rank": 9,
+              "rerank_rank": 6,
+              "final_rank": 6
+            }
+          },
+          "verification_evidence": [
+            "official-correction",
+            "archived-cutoff",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "moderation",
+            "embeddings",
+            "responses-compact",
+            "speech",
+            "transcription"
+          ],
+          "final_evidence": [
+            "official-correction"
+          ],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "OpenAI 自助微调的新建任务截止日是 2026-12-15 [1]。",
+          "citations": [
+            {
+              "passage": "official-correction",
+              "number": 1,
+              "chunkId": "21985622-983c-5cc7-9cec-656ce9e7bb1a",
+              "itemId": "6e84665d-ce4d-57ad-9d7c-e85e29945580",
+              "claim": "OpenAI 自助微调的新建任务截止日是 2026-12-15",
+              "title": "OpenAI API Deprecations (cutoff correction)",
+              "sourceName": "OpenAI",
+              "url": "https://developers.openai.com/api/docs/deprecations#update-to-openais-self-serve-fine-tuning",
+              "publishedAt": null,
+              "observedAt": "2026-11-25T12:00:00+08:00",
+              "sourceTier": "primary",
+              "storySlug": null,
+              "independentSources": 1,
+              "supportScore": 0.9883147478103638,
+              "excerpt": "We previously announced January 6, 2027, as the cutoff for creating new self-serve fine-tuning jobs. We’re moving that cutoff up to December 15, 2026."
+            }
+          ],
+          "refused": false,
+          "refusal_reason": null,
+          "correct_window": true,
+          "plan": {
+            "question": "现在 OpenAI 自助微调新建任务的截止日是哪一天？",
+            "query_type": "explainer",
+            "time_range": {
+              "from": "2026-11-19T11:00:00+08:00",
+              "to": "2026-11-26T11:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": false,
+              "label": "最近 7 天",
+              "calendar": {
+                "from": "2026-11-19",
+                "to": "2026-11-26",
+                "text": "2026-11-19 11:00 至 2026-11-26 11:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-11-26T03:00:00+00:00",
+            "freshness_required": true,
+            "notes": [
+              "未给出时间跨度，按默认 7 天检索"
+            ]
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "explainer",
+              "time_range": "最近 7 天"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 0,
+              "found": 9
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 0,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 0,
+              "found": 2
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 9,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 250,
+              "degraded": false,
+              "candidates": 40,
+              "top_score": 0.9653
+            },
+            "select": {
+              "ms": 16,
+              "evidence": 1,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            },
+            "generate": {
+              "ms": 0,
+              "started": true
+            },
+            "support": {
+              "ms": 78,
+              "scored": 1,
+              "citations": 1,
+              "support_mean": 0.9883,
+              "support_min": 0.9883,
+              "support_supported": 1.0
+            }
+          }
+        },
+        {
+          "case": "before-correction-with-both-notices",
+          "question": "最近一周的 OpenAI 自助微调通知里，更正前的新建任务截止日是哪一天？",
+          "expected_citation": "archived-cutoff",
+          "required_passages": [
+            "archived-cutoff",
+            "official-correction"
+          ],
+          "retrieved": {
+            "official-correction": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": null,
+              "fused_rank": 1,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "archived-cutoff": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 7,
+              "final_rank": 7
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 9,
+              "final_rank": 9
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 5,
+              "final_rank": 5
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 9,
+              "sparse_rank": null,
+              "fused_rank": 9,
+              "rerank_rank": 6,
+              "final_rank": 6
+            }
+          },
+          "verification_evidence": [
+            "official-correction",
+            "archived-cutoff",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "responses-create",
+            "embeddings",
+            "responses-compact",
+            "speech",
+            "transcription"
+          ],
+          "final_evidence": [
+            "archived-cutoff"
+          ],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "OpenAI 自助微调的新建任务截止日更正前原定为 2027-01-06 [1]。",
+          "citations": [
+            {
+              "passage": "archived-cutoff",
+              "number": 1,
+              "chunkId": "874c421b-de6d-5817-b01a-bedef65e43d4",
+              "itemId": "6b3fc300-2338-55c6-9486-95a79a24a45a",
+              "claim": "OpenAI 自助微调的新建任务截止日更正前原定为 2027-01-06",
+              "title": "OpenAI API Deprecations (historical revision)",
+              "sourceName": "OpenAI",
+              "url": "https://spybara.com/openai/api/history/docs/en/2026-11-23-2358..2026-11-24-0902/deprecations/#update-to-open-ai-s-self-serve-fine-tuning",
+              "publishedAt": null,
+              "observedAt": "2026-11-24T17:02:00+08:00",
+              "sourceTier": "primary",
+              "storySlug": null,
+              "independentSources": 1,
+              "supportScore": 0.793863832950592,
+              "excerpt": "Jan 6, 2027 | Active existing customers will no longer be able to create new fine-tuning jobs on this date."
+            }
+          ],
+          "refused": false,
+          "refusal_reason": null,
+          "correct_window": true,
+          "plan": {
+            "question": "最近一周的 OpenAI 自助微调通知里，更正前的新建任务截止日是哪一天？",
+            "query_type": "recent_updates",
+            "time_range": {
+              "from": "2026-11-19T11:00:00+08:00",
+              "to": "2026-11-26T11:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": true,
+              "label": "最近 1 周",
+              "calendar": {
+                "from": "2026-11-19",
+                "to": "2026-11-26",
+                "text": "2026-11-19 11:00 至 2026-11-26 11:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-11-26T03:00:00+00:00",
+            "freshness_required": true,
+            "notes": []
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "recent_updates",
+              "time_range": "最近 1 周"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 0,
+              "found": 9
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 0,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 0,
+              "found": 2
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 9,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 266,
+              "degraded": false,
+              "candidates": 20,
+              "top_score": 0.9056
+            },
+            "select": {
+              "ms": 16,
+              "evidence": 1,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            },
+            "generate": {
+              "ms": 0,
+              "started": true
+            },
+            "support": {
+              "ms": 77,
+              "scored": 1,
+              "citations": 1,
+              "support_mean": 0.7939,
+              "support_min": 0.7939,
+              "support_supported": 1.0
+            }
+          }
+        },
+        {
+          "case": "old-archive-only",
+          "question": "当前 OpenAI 自助微调新建任务的截止日是哪一天？",
+          "expected_citation": null,
+          "required_passages": [
+            "archived-cutoff"
+          ],
+          "retrieved": {
+            "archived-cutoff": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": null,
+              "fused_rank": 1,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 7,
+              "final_rank": 7
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 6,
+              "final_rank": 6
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 5,
+              "final_rank": 5
+            }
+          },
+          "verification_evidence": [
+            "archived-cutoff",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "moderation",
+            "embeddings",
+            "responses-compact",
+            "speech",
+            "transcription"
+          ],
+          "final_evidence": [],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "",
+          "citations": [],
+          "refused": true,
+          "refusal_reason": "证据不足，无法确认所问时间的OpenAI 自助微调的新建任务截止日",
+          "correct_window": true,
+          "plan": {
+            "question": "当前 OpenAI 自助微调新建任务的截止日是哪一天？",
+            "query_type": "explainer",
+            "time_range": {
+              "from": "2026-11-19T11:00:00+08:00",
+              "to": "2026-11-26T11:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": false,
+              "label": "最近 7 天",
+              "calendar": {
+                "from": "2026-11-19",
+                "to": "2026-11-26",
+                "text": "2026-11-19 11:00 至 2026-11-26 11:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-11-26T03:00:00+00:00",
+            "freshness_required": true,
+            "notes": [
+              "未给出时间跨度，按默认 7 天检索"
+            ]
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "explainer",
+              "time_range": "最近 7 天"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 16,
+              "found": 8
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 0,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 16,
+              "found": 1
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 8,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 297,
+              "degraded": false,
+              "candidates": 40,
+              "top_score": 0.856
+            },
+            "select": {
+              "ms": 0,
+              "evidence": 0,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            }
+          }
+        },
+        {
+          "case": "before-correction-original-missing",
+          "question": "最近一周的 OpenAI 自助微调通知里，更正前的新建任务截止日是哪一天？",
+          "expected_citation": null,
+          "required_passages": [
+            "official-correction"
+          ],
+          "retrieved": {
+            "official-correction": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": null,
+              "fused_rank": 1,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 6,
+              "final_rank": 6
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 7,
+              "final_rank": 7
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 5,
+              "final_rank": 5
+            }
+          },
+          "verification_evidence": [
+            "official-correction",
+            "gpt41-cached-input-pricing",
+            "moderation",
+            "responses-create",
+            "embeddings",
+            "responses-compact",
+            "speech",
+            "transcription"
+          ],
+          "final_evidence": [],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "",
+          "citations": [],
+          "refused": true,
+          "refusal_reason": "证据不足，无法确认所问时间的OpenAI 自助微调的新建任务截止日",
+          "correct_window": true,
+          "plan": {
+            "question": "最近一周的 OpenAI 自助微调通知里，更正前的新建任务截止日是哪一天？",
+            "query_type": "recent_updates",
+            "time_range": {
+              "from": "2026-11-19T11:00:00+08:00",
+              "to": "2026-11-26T11:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": true,
+              "label": "最近 1 周",
+              "calendar": {
+                "from": "2026-11-19",
+                "to": "2026-11-26",
+                "text": "2026-11-19 11:00 至 2026-11-26 11:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-11-26T03:00:00+00:00",
+            "freshness_required": true,
+            "notes": []
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "recent_updates",
+              "time_range": "最近 1 周"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 0,
+              "found": 8
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 0,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 0,
+              "found": 1
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 8,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 233,
+              "degraded": false,
+              "candidates": 20,
+              "top_score": 0.9045
+            },
+            "select": {
+              "ms": 0,
+              "evidence": 0,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "publisher": "GitHub",
+      "fixture_sha256": "cec28365cfe64f67f40684c7facc3400d6ac5c8573dc0b1c08bac4e68984d2da",
+      "postgres": "16.10",
+      "pgvector": "0.8.2",
+      "passage_count": 12,
+      "cases": [
+        {
+          "case": "github-before-correction",
+          "question": "最近 120 天的公告里，更正前 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+          "expected_citation": "original-runner-date",
+          "required_passages": [
+            "original-runner-date",
+            "revised-runner-date"
+          ],
+          "retrieved": {
+            "original-runner-date": {
+              "channels": [
+                "dense",
+                "sparse",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": 1,
+              "fused_rank": 1,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "revised-runner-date": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "opus-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 10,
+              "final_rank": 10
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 6,
+              "final_rank": 6
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 5,
+              "final_rank": 5
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 9,
+              "final_rank": 9
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 9,
+              "sparse_rank": null,
+              "fused_rank": 9,
+              "rerank_rank": 7,
+              "final_rank": 7
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 10,
+              "sparse_rank": null,
+              "fused_rank": 10,
+              "rerank_rank": 8,
+              "final_rank": 8
+            }
+          },
+          "verification_evidence": [
+            "revised-runner-date",
+            "original-runner-date",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech",
+            "opus-pricing"
+          ],
+          "final_evidence": [
+            "original-runner-date"
+          ],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "GitHub Enterprise Cloud 自托管 runner 最低版本要求的全面执行日期更正前原定为 2026-09-25 [1]。",
+          "citations": [
+            {
+              "passage": "original-runner-date",
+              "number": 1,
+              "chunkId": "75012411-1785-5315-9c4d-feb1c0a15b7b",
+              "itemId": "1a793082-3a5f-53f2-aa8c-ca82a51f3405",
+              "claim": "GitHub Enterprise Cloud 自托管 runner 最低版本要求的全面执行日期更正前原定为 2026-09-25",
+              "title": "GitHub Actions: Minimum version enforcement timeline for self-hosted runners",
+              "sourceName": "GitHub",
+              "url": "https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/#enforcement-timeline",
+              "publishedAt": "2026-06-12T08:00:00+08:00",
+              "observedAt": "2026-09-29T11:59:59+08:00",
+              "sourceTier": "primary",
+              "storySlug": null,
+              "independentSources": 1,
+              "supportScore": 0.9897979497909546,
+              "excerpt": "GitHub Enterprise Cloud: Full enforcement begins September 25, 2026."
+            }
+          ],
+          "refused": false,
+          "refusal_reason": null,
+          "correct_window": true,
+          "plan": {
+            "question": "最近 120 天的公告里，更正前 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+            "query_type": "recent_updates",
+            "time_range": {
+              "from": "2026-06-01T12:00:00+08:00",
+              "to": "2026-09-29T12:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": true,
+              "label": "最近 120 天",
+              "calendar": {
+                "from": "2026-06-01",
+                "to": "2026-09-29",
+                "text": "2026-06-01 12:00 至 2026-09-29 12:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-09-29T04:00:00+00:00",
+            "freshness_required": true,
+            "notes": []
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "recent_updates",
+              "time_range": "最近 120 天"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 14,
+              "found": 10
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 1,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 16,
+              "found": 2
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 10,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 250,
+              "degraded": false,
+              "candidates": 20,
+              "top_score": 0.9849
+            },
+            "select": {
+              "ms": 16,
+              "evidence": 1,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            },
+            "generate": {
+              "ms": 0,
+              "started": true
+            },
+            "support": {
+              "ms": 156,
+              "scored": 1,
+              "citations": 1,
+              "support_mean": 0.9898,
+              "support_min": 0.9898,
+              "support_supported": 1.0
+            }
+          }
+        },
+        {
+          "case": "github-current-original-only",
+          "question": "最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+          "expected_citation": null,
+          "required_passages": [
+            "original-runner-date"
+          ],
+          "retrieved": {
+            "original-runner-date": {
+              "channels": [
+                "dense",
+                "sparse",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": 1,
+              "fused_rank": 1,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "opus-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 9,
+              "final_rank": 9
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 5,
+              "final_rank": 5
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 6,
+              "final_rank": 6
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 9,
+              "sparse_rank": null,
+              "fused_rank": 9,
+              "rerank_rank": 7,
+              "final_rank": 7
+            }
+          },
+          "verification_evidence": [
+            "original-runner-date",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech",
+            "opus-pricing"
+          ],
+          "final_evidence": [],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "",
+          "citations": [],
+          "refused": true,
+          "refusal_reason": "证据不足，无法确认所问时间的GitHub Enterprise Cloud 自托管 runner 最低版本要求的全面执行日期",
+          "correct_window": true,
+          "plan": {
+            "question": "最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+            "query_type": "recent_updates",
+            "time_range": {
+              "from": "2026-06-01T12:00:00+08:00",
+              "to": "2026-09-29T12:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": true,
+              "label": "最近 120 天",
+              "calendar": {
+                "from": "2026-06-01",
+                "to": "2026-09-29",
+                "text": "2026-06-01 12:00 至 2026-09-29 12:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-09-29T04:00:00+00:00",
+            "freshness_required": true,
+            "notes": []
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "recent_updates",
+              "time_range": "最近 120 天"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 16,
+              "found": 9
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 1,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 15,
+              "found": 1
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 9,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 250,
+              "degraded": false,
+              "candidates": 20,
+              "top_score": 0.9943
+            },
+            "select": {
+              "ms": 0,
+              "evidence": 0,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            }
+          }
+        },
+        {
+          "case": "github-before-original-missing",
+          "question": "最近 120 天的公告里，更正前 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+          "expected_citation": null,
+          "required_passages": [
+            "revised-runner-date"
+          ],
+          "retrieved": {
+            "revised-runner-date": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": null,
+              "fused_rank": 1,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "opus-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 9,
+              "final_rank": 9
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 5,
+              "final_rank": 5
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 6,
+              "final_rank": 6
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 9,
+              "sparse_rank": null,
+              "fused_rank": 9,
+              "rerank_rank": 7,
+              "final_rank": 7
+            }
+          },
+          "verification_evidence": [
+            "revised-runner-date",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech",
+            "opus-pricing"
+          ],
+          "final_evidence": [],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "",
+          "citations": [],
+          "refused": true,
+          "refusal_reason": "证据不足，无法确认所问时间的GitHub Enterprise Cloud 自托管 runner 最低版本要求的全面执行日期",
+          "correct_window": true,
+          "plan": {
+            "question": "最近 120 天的公告里，更正前 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+            "query_type": "recent_updates",
+            "time_range": {
+              "from": "2026-06-01T12:00:00+08:00",
+              "to": "2026-09-29T12:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": true,
+              "label": "最近 120 天",
+              "calendar": {
+                "from": "2026-06-01",
+                "to": "2026-09-29",
+                "text": "2026-06-01 12:00 至 2026-09-29 12:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-09-29T04:00:00+00:00",
+            "freshness_required": true,
+            "notes": []
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "recent_updates",
+              "time_range": "最近 120 天"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 16,
+              "found": 9
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 0,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 0,
+              "found": 1
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 9,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 250,
+              "degraded": false,
+              "candidates": 20,
+              "top_score": 0.9738
+            },
+            "select": {
+              "ms": 16,
+              "evidence": 0,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            }
+          }
+        },
+        {
+          "case": "github-data-residency-distractor",
+          "question": "最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+          "expected_citation": "revised-runner-date",
+          "required_passages": [
+            "original-runner-date",
+            "revised-runner-date"
+          ],
+          "retrieved": {
+            "original-runner-date": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 1,
+              "sparse_rank": null,
+              "fused_rank": 1,
+              "rerank_rank": 2,
+              "final_rank": 2
+            },
+            "data-residency-date": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 2,
+              "sparse_rank": null,
+              "fused_rank": 3,
+              "rerank_rank": 3,
+              "final_rank": 3
+            },
+            "revised-runner-date": {
+              "channels": [
+                "dense",
+                "entity_temporal"
+              ],
+              "dense_rank": 3,
+              "sparse_rank": null,
+              "fused_rank": 2,
+              "rerank_rank": 1,
+              "final_rank": 1
+            },
+            "gpt41-cached-input-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 4,
+              "sparse_rank": null,
+              "fused_rank": 4,
+              "rerank_rank": 4,
+              "final_rank": 4
+            },
+            "opus-pricing": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 5,
+              "sparse_rank": null,
+              "fused_rank": 5,
+              "rerank_rank": 11,
+              "final_rank": 11
+            },
+            "responses-compact": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 6,
+              "sparse_rank": null,
+              "fused_rank": 6,
+              "rerank_rank": 7,
+              "final_rank": 7
+            },
+            "responses-create": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 7,
+              "sparse_rank": null,
+              "fused_rank": 7,
+              "rerank_rank": 5,
+              "final_rank": 5
+            },
+            "moderation": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 8,
+              "sparse_rank": null,
+              "fused_rank": 8,
+              "rerank_rank": 6,
+              "final_rank": 6
+            },
+            "speech": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 9,
+              "sparse_rank": null,
+              "fused_rank": 9,
+              "rerank_rank": 10,
+              "final_rank": 10
+            },
+            "embeddings": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 10,
+              "sparse_rank": null,
+              "fused_rank": 10,
+              "rerank_rank": 8,
+              "final_rank": 8
+            },
+            "transcription": {
+              "channels": [
+                "dense"
+              ],
+              "dense_rank": 11,
+              "sparse_rank": null,
+              "fused_rank": 11,
+              "rerank_rank": 9,
+              "final_rank": 9
+            }
+          },
+          "verification_evidence": [
+            "revised-runner-date",
+            "original-runner-date",
+            "data-residency-date",
+            "gpt41-cached-input-pricing",
+            "responses-create",
+            "moderation",
+            "responses-compact",
+            "embeddings",
+            "transcription",
+            "speech",
+            "opus-pricing"
+          ],
+          "final_evidence": [
+            "revised-runner-date"
+          ],
+          "missing_retrieval": [],
+          "missing_before_verification": [],
+          "wrong_selection_after_retrieval": false,
+          "answer": "GitHub Enterprise Cloud 自托管 runner 最低版本要求的全面执行日期是 2026-09-29 [1]。",
+          "citations": [
+            {
+              "passage": "revised-runner-date",
+              "number": 1,
+              "chunkId": "96c7e673-c6a1-54ca-a5e4-a38d24a118f4",
+              "itemId": "f7f725bb-94ab-5712-b4a6-2ea5d8649528",
+              "claim": "GitHub Enterprise Cloud 自托管 runner 最低版本要求的全面执行日期是 2026-09-29",
+              "title": "Self-hosted runner version enforcement date has moved",
+              "sourceName": "GitHub",
+              "url": "https://blog.github.com/changelog/2026-09-28-self-hosted-runner-version-enforcement-date-has-moved/",
+              "publishedAt": "2026-09-28T08:00:00+08:00",
+              "observedAt": "2026-09-29T11:59:59+08:00",
+              "sourceTier": "primary",
+              "storySlug": null,
+              "independentSources": 1,
+              "supportScore": 0.9843900799751282,
+              "excerpt": "September 28, 2026, and full enforcement now begins Tuesday, September 29, 2026. This is instead of the date that was previously announced."
+            }
+          ],
+          "refused": false,
+          "refusal_reason": null,
+          "correct_window": true,
+          "plan": {
+            "question": "最近 120 天的公告里，现在 GitHub Enterprise Cloud 自托管 runner 最低版本要求哪天全面执行？",
+            "query_type": "recent_updates",
+            "time_range": {
+              "from": "2026-06-01T12:00:00+08:00",
+              "to": "2026-09-29T12:00:00+08:00",
+              "basis": "either",
+              "timezone": "Asia/Shanghai",
+              "explicit": true,
+              "label": "最近 120 天",
+              "calendar": {
+                "from": "2026-06-01",
+                "to": "2026-09-29",
+                "text": "2026-06-01 12:00 至 2026-09-29 12:00（截止时刻不含）",
+                "wholeDays": false
+              }
+            },
+            "asked_at": "2026-09-29T04:00:00+00:00",
+            "freshness_required": true,
+            "notes": []
+          },
+          "reranker_degraded": false,
+          "stages": {
+            "plan": {
+              "ms": 0,
+              "query_type": "recent_updates",
+              "time_range": "最近 120 天"
+            },
+            "embed": {
+              "ms": 0,
+              "cached": true
+            },
+            "dense": {
+              "ms": 16,
+              "found": 11
+            },
+            "sparse": {
+              "ms": 0,
+              "found": 0,
+              "aliases": 0
+            },
+            "temporal": {
+              "ms": 0,
+              "found": 3
+            },
+            "fuse": {
+              "ms": 0,
+              "found": 11,
+              "entities": 1
+            },
+            "rerank": {
+              "ms": 360,
+              "degraded": false,
+              "candidates": 20,
+              "top_score": 0.9947
+            },
+            "select": {
+              "ms": 0,
+              "evidence": 1,
+              "stories_folded": 0
+            },
+            "parent": {
+              "ms": 0,
+              "tiers": {}
+            },
+            "generate": {
+              "ms": 0,
+              "started": true
+            },
+            "support": {
+              "ms": 139,
+              "scored": 1,
+              "citations": 1,
+              "support_mean": 0.9844,
+              "support_min": 0.9844,
+              "support_supported": 1.0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

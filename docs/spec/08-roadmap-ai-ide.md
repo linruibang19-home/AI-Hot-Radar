@@ -927,6 +927,13 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 日期和原文引用，缺少有效性证据时拒答。另验证 Data Residency 的适用范围和跨主题缓存隔离。
 分别记录旧证据误用和误拒，见[回放记录](../status/evidence/rag-github-runner-correction-20261208.md)。
 
+### TASK-M4-018｜官方公告更正的真实检索验收
+
+**依据**：AHR-RAG-400 §7–§10、§14，[ADR-0052](../adr/0052-reuse-official-date-correction-resolution.md)。
+**验收**：在隔离 PostgreSQL / pgvector 中，用真实嵌入、混合召回和重排核对两组公告。
+要求同窗中的新旧原文都进入更正核验，最终答案只引用与提问时间、适用范围相符的原文。
+分别记录漏召回、核验前遗漏和召回后选错，见[验收记录](../status/evidence/rag-notice-retrieval-20261208.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：
