@@ -64,6 +64,7 @@ from ahr.rag.cache import (
     semantic_remember,
 )
 from ahr.rag.cache import client as cache_client
+from ahr.rag.citation_checks import check_citation_targets
 from ahr.rag.conversation import Turn, remember, resolve_entity_followup, rewrite, turns_for
 from ahr.rag.dimensions import Candidate, apply_dimensions
 from ahr.rag.embeddings import EmbeddingClient
@@ -1162,6 +1163,7 @@ async def answer_question(
         step = time.monotonic()
         tiers: dict[str, int] = {}
         siblings: dict[str, Siblings] = {}
+        original_chunks = {item.chunk_id: item.text for item in evidence}
         for item in evidence:
             parent = expand_parent(connection, item.chunk_id)
             if parent is None:
@@ -1376,12 +1378,23 @@ async def answer_question(
         weak_retrieval = is_weak_retrieval(len(weak), len(citations))
         metrics["weak_retrieval"] = weak_retrieval
 
+        rejected = check_citation_targets(
+            question, text, citations, original_chunks, siblings, anchors
+        )
+        rejected_numbers = set().union(*rejected.values())
+        affected_chunks = {c.chunk_id for c in citations if c.number in rejected_numbers}
+        if rejected:
+            metrics["citation_pairs_rejected"] = sum(map(len, rejected.values()))
+            limitations.append("已移除与句中版本或接口路径不符的引用。")
+
         # Last publication transform, after every operation that can remove a
         # citation. Running this before support gating left a real hole: a
         # sentence was grounded at the first check, its only weak citation was
         # then dropped, and the now-uncited sentence reached the page.
-        text, uncited_dropped, dropped_sentences = drop_uncited_sentences(text)
-        if uncited_dropped:
+        text, uncited_dropped, dropped_sentences = drop_uncited_sentences(
+            text, rejected_citations=rejected
+        )
+        if uncited_dropped or rejected:
             referenced = {int(value) for value in re.findall(r"\[(\d+)\]", text)}
             orphaned = {
                 citation.number for citation in citations if citation.number not in referenced
@@ -1389,6 +1402,13 @@ async def answer_question(
             text, citations, limitations = drop_citations(
                 text, citations, limitations, drop=orphaned
             )
+        if affected_chunks:
+            backing = sentences_by_citation(text, citations)
+            for citation in citations:
+                if citation.chunk_id in affected_chunks:
+                    citation.claim_text = backing[citation.chunk_id][0]
+                    citation.support_score = None
+        if uncited_dropped:
             limitations.append(f"有 {uncited_dropped} 句事实陈述未标注可验证引用，已从答案中移除。")
             metrics["uncited_sentences_dropped"] = uncited_dropped
 
@@ -1439,6 +1459,8 @@ async def answer_question(
             metrics["refusal_cause"] = (
                 "all_citations_unsupported"
                 if all_citations_unsupported
+                else "citation_target_mismatch"
+                if rejected
                 else "all_sentences_uncited"
                 if uncited_dropped and not text
                 else "model_declined"

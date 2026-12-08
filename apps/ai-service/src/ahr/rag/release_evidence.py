@@ -21,13 +21,27 @@ _RELEASE_DETAILS = re.compile(
 )
 _RANGE = re.compile(r"\b(?:since|after|before|between)\b|以来|之前|之后", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+")
+_GITHUB_TAG = re.compile(
+    r"https://github\.com/[^/?#]+/[^/?#]+/releases/tag/([^/?#]+)/?(?:[?#].*)?",
+    re.IGNORECASE,
+)
+
+
+def release_versions(text: str) -> set[str]:
+    return {match.group(1) for match in _VERSION.finditer(text)}
+
+
+def github_release_version(canonical_url: str) -> str | None:
+    tag = _GITHUB_TAG.fullmatch(canonical_url)
+    version = _VERSION.fullmatch(tag.group(1)) if tag else None
+    return version.group(1) if version else None
 
 
 def requested_release_version(question: str) -> str | None:
     """Recognize a request for one release's changes, including bare versions."""
     if not _RELEASE_DETAILS.search(question) or _RANGE.search(question):
         return None
-    versions = {match.group(1) for match in _VERSION.finditer(question)}
+    versions = release_versions(question)
     return next(iter(versions)) if len(versions) == 1 else None
 
 

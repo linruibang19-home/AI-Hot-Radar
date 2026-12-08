@@ -880,6 +880,12 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 可答题误拒和不支持的句子—引用对，验证未达标引用不能挽救无证据的答案。结果见
 [离线回放记录](../status/evidence/rag-evidence-abstention-replay.md)。
 
+### TASK-M4-011｜高相关分的错误引用回放
+
+**依据**：AHR-RAG-400 §9–§10、§14，[ADR-0046](../adr/0046-check-verifiable-citation-details.md)。
+**验收**：用版本错配、同页错段和反用价格分母的固定高分草稿，与有充分原文的问答配对，分别记录
+漏拦和误拒；同页有支持段落时引用改指该段。见[回放记录](../status/evidence/rag-high-score-citation-replay.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：
