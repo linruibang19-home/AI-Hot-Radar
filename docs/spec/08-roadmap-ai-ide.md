@@ -913,6 +913,13 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 回答中使用的日期和原文引用；缺证据时拒答。分别记录旧证据误用、后发证据误用和误拒。
 见[回放记录](../status/evidence/rag-freshness-replay-20261208.md)。
 
+### TASK-M4-016｜同窗内的通知更正核验
+
+**依据**：AHR-RAG-400 §7–§10、§14，[ADR-0051](../adr/0051-resolve-fine-tuning-cutoff-corrections.md)。
+**验收**：OpenAI 自助微调的旧通知和官方更正共用同一检索窗口。当前引用更正，更正前引用旧原文；
+证据不足时明确拒答。核对事件折叠和语义缓存隔离，分别记录旧证据误用、历史错引和误拒。
+见[回放记录](../status/evidence/rag-same-window-correction-20261208.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：
