@@ -137,8 +137,9 @@ describe("what the reader is shown about the conversation", () => {
     // The three capability bullets became one sentence. What must survive is
     // that a first-time visitor is told the two things that make this not a
     // chat box before they type: answers are sourced, and it will refuse.
-    expect(SOURCE).toContain("可回溯来源");
-    expect(SOURCE).toContain("证据不足会拒答");
+    const page = readFileSync(new URL("../app/ask/page.tsx", import.meta.url), "utf8");
+    expect(page).toContain("来源可查");
+    expect(page).toContain("证据不足会拒答");
     expect(SOURCE).toContain('aria-label="示例问题"');
   });
 });

@@ -14,13 +14,9 @@ export default function AskPage() {
     <>
       <header className="page-head">
         <h1 className="page-title">AI 问答</h1>
-        <p className="page-subtitle">基于站内资讯回答，每条事实可回溯来源</p>
+        <p className="page-subtitle">基于站内原文回答，来源可查，证据不足会拒答。</p>
       </header>
 
-      {/* The explanation of how retrieval works moved *inside* the panel, which
-          renders it only before the first question. It is worth reading once,
-          and a fixed block under a growing transcript is something the reader
-          scrolls past on every turn to reach the box they are typing in. */}
       <AskPanel />
     </>
   );

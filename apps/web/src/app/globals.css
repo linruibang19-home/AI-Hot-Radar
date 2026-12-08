@@ -2093,10 +2093,80 @@ summary:focus-visible {
   pointer-events: none;
 }
 
-.cite-wrap:hover .cite-pop,
-.cite-wrap:focus-within .cite-pop {
-  opacity: 1;
-  visibility: visible;
+@media (min-width: 721px) and (hover: hover) {
+  .cite-wrap:hover .cite-pop,
+  .cite-wrap:focus-within .cite-pop {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.ask-citation-preview {
+  width: min(32rem, calc(100% - 24px));
+  max-height: 75dvh;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(15 23 42 / 18%);
+  overflow-wrap: anywhere;
+}
+
+.ask-citation-preview::backdrop {
+  background: rgb(15 23 42 / 34%);
+}
+
+.ask-citation-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ask-citation-preview-head h3 {
+  margin: 4px 0 0;
+  font-size: var(--fs-lg);
+}
+
+.ask-citation-preview-head button,
+.ask-citation-original {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ask-citation-original {
+  margin-top: 14px;
+  border-color: var(--accent-ink);
+  background: var(--accent-ink);
+  color: white;
+}
+
+@media (max-width: 720px) {
+  .ask-citation-preview {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+  }
+
+  .cite-ref {
+    min-width: 28px;
+    min-height: 26px;
+  }
 }
 
 .cite-pop-title {
@@ -4206,10 +4276,6 @@ summary:focus-visible {
   border-radius: 14px;
   background: var(--surface);
   overflow: hidden;
-  /* Tall enough that the composer sits near the fold on an empty page, so the
-     box reads as something to type into rather than a header — and no taller,
-     because the rest is blank until there is a conversation in it. */
-  min-height: min(55vh, 440px);
 }
 
 /* Which conversation this is, and the way out of it. Pinned to the top of the
@@ -4308,36 +4374,18 @@ summary:focus-visible {
 }
 
 .chat-empty {
-  margin: auto 0;
-  padding: 22px;
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
-  border-radius: 14px;
-  background:
-    radial-gradient(
-      circle at 100% 0,
-      color-mix(in srgb, var(--accent) 9%, transparent),
-      transparent 42%
-    ),
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--accent-soft) 52%, var(--surface)),
-      var(--surface)
-    );
+  padding: 4px 0 8px;
 }
 
 .chat-empty-title {
-  margin: 0 0 6px;
-  color: var(--ink);
-  font-size: clamp(1.25rem, 2vw, 1.5rem);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-lg);
   line-height: 1.3;
 }
 
-.chat-empty-lead {
-  max-width: 720px;
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--fs-md);
-  line-height: 1.7;
+.chat-empty .ask-examples {
+  margin: 10px 0 0;
 }
 
 .chat-turn {
@@ -4414,8 +4462,22 @@ summary:focus-visible {
   margin-bottom: 0;
 }
 
-.chat-error {
-  border-color: #e6b8b8;
+.chat-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+
+.chat-retry-context {
+  display: block;
+  color: var(--text-soft);
+  font-size: var(--fs-base);
 }
 
 .chat-composer {
@@ -4429,11 +4491,12 @@ summary:focus-visible {
 }
 
 .chat-composer .ask-form {
-  margin-bottom: 0;
+  margin: 9px 0 0;
 }
 
 .chat-composer .ask-input {
   min-height: 46px;
+  min-width: 0;
   border-radius: 11px;
   background: var(--surface);
 }
@@ -4451,6 +4514,125 @@ summary:focus-visible {
   color: white;
 }
 
+.chat-composer .ask-stop {
+  min-width: 76px;
+  flex-shrink: 0;
+  border-color: var(--accent-ink);
+  background: var(--surface);
+  color: var(--accent-ink);
+}
+
+.chat-secondary {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: var(--fs-base);
+  cursor: pointer;
+}
+
+.chat-secondary:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.ask-range-trigger {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.ask-range-chevron {
+  width: 6px;
+  height: 6px;
+  margin: -3px 2px 0 4px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.ask-range-trigger[aria-expanded="true"] .ask-range-chevron {
+  transform: rotate(225deg);
+}
+
+.ask-range-editor {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.ask-range-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 100%;
+}
+
+.ask-range-inputs label {
+  display: grid;
+  gap: 3px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+
+.ask-range-inputs input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+
+.ask-range-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ask-range-apply {
+  min-height: 36px;
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: white;
+  font-size: var(--fs-base);
+}
+
+.ask-range-apply:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+.ask-range-apply:disabled,
+.chat-composer .ask-submit:disabled {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-soft);
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ask-range-message {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-soft);
+}
+
 .chat-composer .ask-submit:hover:not(:disabled) {
   filter: brightness(1.05);
 }
@@ -4458,7 +4640,10 @@ summary:focus-visible {
 .chat-new:focus-visible,
 .ask-example:focus-visible,
 .ask-followup:focus-visible,
-.chat-composer .ask-submit:focus-visible {
+.chat-composer button:focus-visible,
+.ask-range-inputs input:focus-visible,
+.ask-citation-preview button:focus-visible,
+.ask-citation-original:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--accent) 20%, transparent);
   outline-offset: 2px;
 }
@@ -4500,8 +4685,15 @@ summary:focus-visible {
     padding: 12px 14px 14px;
   }
 
-  .chat-empty {
-    padding: 18px;
+  .chat-secondary,
+  .ask-range-inputs input,
+  .ask-range-apply {
+    min-height: 44px;
+  }
+
+  .chat-composer .ask-input,
+  .ask-range-inputs input {
+    font-size: var(--fs-lg);
   }
 
   .ask-examples {
