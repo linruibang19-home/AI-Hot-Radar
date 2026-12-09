@@ -148,6 +148,7 @@ async def test_current_tariff_uses_fresh_corpus_and_separate_exact_cache(
     lookup = AsyncMock(return_value=None)
     exact = AsyncMock(return_value=None)
     monkeypatch.setattr(service, "corpus_fingerprint", corpus)
+    monkeypatch.setattr(service, "deepseek_tariff_fingerprint", Mock(return_value="tariff"))
     monkeypatch.setattr(service, "cache_client", Mock())
     monkeypatch.setattr(service, "get_answer", exact)
     monkeypatch.setattr(service, "get_embedding", AsyncMock(return_value=[0.1]))

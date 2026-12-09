@@ -966,6 +966,14 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 分别核对美元和人民币报价及原文链接。
 见[隔离回放记录](../status/evidence/deepseek-tariff-ingestion-replay-20261209.md)。
 
+### TASK-M4-023｜同链接调价、现价缓存和历史引用
+
+**依据**：AHR-INGEST-1000 §5、§11，AHR-RAG-400 §9–§11，[ADR-0053](../adr/0053-require-current-deepseek-tariff-evidence.md)。
+**验收**：沿用双语价目原链接模拟调价，每份价目只新增一条修订，重复和清空游标重放均不增修订。
+同一道问题只引用新版正文和费率，已保存的旧回答仍能打开旧段落，内部可核对当时的原始 HTML。
+验证新版入库后不再命中旧价缓存，新版入索引后可重新生成并缓存。
+见[调价回放记录](../status/evidence/deepseek-tariff-revisions-20261209.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：

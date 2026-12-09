@@ -317,6 +317,7 @@ async def ingest_source(
                     gate=gate,
                     run_id=run_id,
                     raw_body=page.body if page is not None else None,
+                    preserve_raw_snapshot=page is not None,
                     requested_url=page.url if page is not None else None,
                     final_url=page.final_url if page is not None else None,
                     response_headers=page.headers if page is not None else None,

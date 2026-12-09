@@ -179,6 +179,7 @@ def persist_document(
     gate: GateResult,
     run_id: uuid.UUID | None = None,
     raw_body: bytes | None = None,
+    preserve_raw_snapshot: bool = False,
     requested_url: str | None = None,
     raw_content_type: str | None = None,
     http_status: int | None = None,
@@ -203,6 +204,9 @@ def persist_document(
     ).split(";", 1)[0][:200]
     now = datetime.now(UTC)
 
+    raw_sha = hashlib.sha256(raw_body).hexdigest() if raw_body else None
+    snapshot_key = f"{item.external_id}@{raw_sha}" if preserve_raw_snapshot and raw_sha else None
+    raw_external_id = snapshot_key or item.external_id
     with connection.cursor() as cursor:
         # --- raw_document: internal audit copy of what we actually received ---
         raw_id = uuid.uuid4()
@@ -231,13 +235,14 @@ def persist_document(
                 parser_version = EXCLUDED.parser_version,
                 discovery_summary = EXCLUDED.discovery_summary,
                 processing_status = EXCLUDED.processing_status
+            WHERE %s
             RETURNING id
             """,
             (
                 raw_id,
                 source.id,
                 run_id,
-                item.external_id,
+                raw_external_id,
                 requested_url or item.candidate_url,
                 final_url or item.candidate_url,
                 canonical,
@@ -246,15 +251,24 @@ def persist_document(
                 json.dumps(response_headers or {}),
                 content_type,
                 raw_body,
-                hashlib.sha256(raw_body).hexdigest() if raw_body else None,
+                raw_sha,
                 now,
                 EXTRACTION_VERSION,
                 "PARSED" if gate.accepted else "FETCHED",
                 item.discovery_summary,
+                snapshot_key is None,
             ),
         )
         row = cursor.fetchone()
-        raw_id = row[0] if row else raw_id
+        if row is None:
+            # An identical raw snapshot already exists. Keep its bytes and first
+            # capture time so an older revision remains traceable after a recrawl.
+            cursor.execute(
+                "SELECT id FROM raw_document WHERE source_id = %s AND external_id = %s",
+                (source.id, raw_external_id),
+            )
+            row = cursor.fetchone()
+        raw_id = row[0]
 
         # A rejected body must not become a content_item: the item would look
         # like real content to every downstream consumer including RAG.
@@ -375,6 +389,8 @@ def persist_document(
                 """
                 UPDATE content_item
                    SET current_revision_id = %s,
+                       attributes = CASE WHEN %s
+                           THEN attributes || %s::jsonb ELSE attributes END,
                        enrichment_state = CASE
                            WHEN duplicate_of_id IS NULL THEN 'PENDING'
                            ELSE enrichment_state
@@ -382,7 +398,12 @@ def persist_document(
                        updated_at = now()
                  WHERE id = %s
                 """,
-                (revision[0], item_id),
+                (
+                    revision[0],
+                    snapshot_key is not None,
+                    json.dumps(item.attributes or {}),
+                    item_id,
+                ),
             )
             # AHR-ARCH-200 §6: the outbox row commits with the business write.
             #

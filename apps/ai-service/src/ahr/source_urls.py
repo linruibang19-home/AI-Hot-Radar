@@ -2,7 +2,11 @@
 
 from urllib.parse import urlsplit
 
-_DEEPSEEK_TARIFF_PATHS = {"/quick_start/pricing": "en", "/zh-cn/quick_start/pricing": "zh-cn"}
+DEEPSEEK_TARIFF_SECTIONS = {
+    "en": "https://api-docs.deepseek.com/quick_start/pricing#model-details",
+    "zh-cn": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing#模型细节",
+}
+_TARIFF_PATHS = {urlsplit(url).path: locale for locale, url in DEEPSEEK_TARIFF_SECTIONS.items()}
 
 
 def deepseek_tariff_locale(url: str) -> str | None:
@@ -13,4 +17,4 @@ def deepseek_tariff_locale(url: str) -> str | None:
         return None
     if parts.scheme != "https" or parts.netloc != "api-docs.deepseek.com":
         return None
-    return _DEEPSEEK_TARIFF_PATHS.get(parts.path.rstrip("/"))
+    return _TARIFF_PATHS.get(parts.path.rstrip("/"))

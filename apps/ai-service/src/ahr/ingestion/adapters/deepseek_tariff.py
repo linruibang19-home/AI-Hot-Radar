@@ -6,19 +6,18 @@ import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from trafilatura.utils import load_html
 
 from ahr.ingestion.errors import ParseFailedError
 from ahr.ingestion.http import FetchResult
 from ahr.ingestion.models import DiscoveredDocument, DiscoveryBatch, SourceConfig, SourceCursor
-from ahr.ingestion.urls import canonicalize_url
-from ahr.source_urls import deepseek_tariff_locale
+from ahr.source_urls import DEEPSEEK_TARIFF_SECTIONS, deepseek_tariff_locale
 
 
 @dataclass(frozen=True)
 class TableLabels:
-    anchor: str
     models: str
     versions: str
     pricing: str
@@ -29,7 +28,6 @@ class TableLabels:
 
 _LABELS = {
     "en": TableLabels(
-        "model-details",
         "MODEL",
         "MODEL VERSION",
         "PRICING",
@@ -38,7 +36,6 @@ _LABELS = {
         re.compile(r"\$\d+(?:\.\d+)?"),
     ),
     "zh-cn": TableLabels(
-        "模型细节",
         "模型",
         "模型版本",
         "价格",
@@ -71,7 +68,8 @@ def extract_tariff(html: bytes, locale: str) -> tuple[str, str, str]:
     root = load_html(html)
     if root is None:
         raise ParseFailedError("invalid DeepSeek tariff HTML")
-    heads = root.xpath("//main//h2[@id=$anchor]", anchor=labels.anchor)
+    anchor = urlsplit(DEEPSEEK_TARIFF_SECTIONS[locale]).fragment
+    heads = root.xpath("//main//h2[@id=$anchor]", anchor=anchor)
     if len(heads) != 1 or not (tables := heads[0].xpath("following::table[1]")):
         raise ParseFailedError("DeepSeek model tariff table missing")
 
@@ -127,7 +125,7 @@ def extract_tariff(html: bytes, locale: str) -> tuple[str, str, str]:
         f"## {labels.versions}\n\n{model_rows}\n\n{_text(notes[0])}\n\n"
         f"## {labels.pricing}\n\n" + "\n".join(tariff)
     )
-    return labels.anchor, title, body
+    return anchor, title, body
 
 
 def discover_tariff(
@@ -144,7 +142,7 @@ def discover_tariff(
         items.append(
             DiscoveredDocument(
                 external_id=f"{source.id}#{anchor}",
-                candidate_url=f"{canonicalize_url(response.final_url)}#{anchor}",
+                candidate_url=DEEPSEEK_TARIFF_SECTIONS[locale],
                 title_hint=title,
                 body_markdown=body,
                 requires_fetch=False,
