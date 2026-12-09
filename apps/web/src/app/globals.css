@@ -1471,6 +1471,13 @@ summary:focus-visible {
   line-height: 1.9;
 }
 
+.ask-section-title {
+  margin: 24px 0 8px;
+  color: var(--ink);
+  font-size: var(--fs-lg);
+  line-height: 1.45;
+}
+
 /* The conclusion the prompt now requires, marked as such. A reader who stops
    after one paragraph should already have the answer. */
 .ask-lead {
@@ -1493,14 +1500,8 @@ summary:focus-visible {
 
 /* --- the funnel: one line, opening onto the whole pipeline --- */
 
-.ask-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 14px;
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-soft);
+.ask-note-trace {
+  margin-block: 0 20px;
 }
 
 /* Full width in both states. The permalink is inside the summary line now, so
@@ -4139,7 +4140,177 @@ summary:focus-visible {
 
 /* ---------- the conversation box ----------------------------------------- */
 
-/* The paper holds the transcript. Its tools sit together by the input. */
+/* Ask workspace */
+.ask-workspace {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.ask-rail {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ask-rail .ask-history {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ask-rail .ask-history-title {
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font-size: var(--fs-sm);
+}
+
+.ask-rail .ask-history-title:hover {
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+
+.ask-rail .ask-history-count {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+}
+
+.ask-rail .ask-history-row {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+
+.ask-rail .ask-history-head {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+}
+
+.ask-rail .ask-history-q {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+
+.ask-rounds {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 47px;
+  padding: 4px var(--note-gutter);
+  border-bottom: 1px solid var(--border-soft);
+  background: #faf9f6;
+  border-radius: 10px 10px 0 0;
+}
+
+.ask-round-controls {
+  display: flex;
+  gap: 4px;
+}
+
+.ask-round-controls .chat-secondary {
+  min-height: 32px;
+  padding: 3px 9px;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-sm);
+}
+
+.ask-round-controls .chat-secondary:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.ask-round-controls .chat-secondary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ask-round-controls .chat-secondary:disabled {
+  color: var(--muted);
+}
+
+@media (min-width: 1050px) and (min-height: 510px) {
+  .main:has(.ask-workspace) {
+    height: 100dvh;
+    padding-block: 22px;
+  }
+
+  .main-inner:has(.ask-workspace) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-width: 1240px;
+    margin-inline: auto;
+  }
+
+  .main-inner:has(.ask-workspace) > .page-head {
+    flex: none;
+    margin-bottom: 16px;
+  }
+
+  .ask-workspace {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: clamp(152px, 16vw, 225px) minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .ask-rail {
+    display: block;
+    overflow: auto;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #eeefeb;
+  }
+
+  .ask-rail .chat-new {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 8px;
+    background: var(--surface);
+  }
+
+  .ask-rail .ask-history {
+    margin-top: 11px;
+  }
+
+  .ask-rail .ask-history-title {
+    width: 100%;
+  }
+
+  .ask-workspace .chat {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-height: 0;
+  }
+
+  .ask-workspace .chat-log {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .ask-workspace .chat-composer {
+    position: relative;
+    max-height: 55dvh;
+    overflow: auto;
+  }
+}
+
+
 .chat {
   --note-gutter: clamp(24px, 4vw, 52px);
   display: flex;
@@ -4149,8 +4320,7 @@ summary:focus-visible {
   background: var(--surface);
 }
 
-.chat-tools,
-.chat-session {
+.chat-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4223,11 +4393,6 @@ summary:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-
-.chat-turn + .chat-turn {
-  border-top: 1px solid var(--border);
-  padding-top: 30px;
 }
 
 .chat-question {
@@ -4477,19 +4642,16 @@ summary:focus-visible {
   border-top: 0;
 }
 
-/* Reopening a stored thread. The row is one control, so the affordance has to
-   read as "this goes somewhere" rather than as an expander. */
-.ask-history-resume {
-  margin-left: 10px;
-  color: var(--accent-ink);
-}
-
 .ask-history-head:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
 @media (max-width: 720px) {
+  .ask-rounds {
+    padding-inline: 14px;
+  }
+
   .chat-log {
     padding: 19px 14px 14px;
     gap: 22px;

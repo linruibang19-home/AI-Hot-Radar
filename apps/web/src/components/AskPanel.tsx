@@ -412,6 +412,16 @@ function renderAnswerBody(
     }
 
     flush();
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    if (heading) {
+      blocks.push(
+        <h3 className="ask-section-title" key={blockIndex++}>
+          {renderWithCitations(heading[1], citations, onFocus, active, turnKey, seen)}
+        </h3>,
+      );
+      continue;
+    }
+
     // The first prose block is the conclusion the prompt asks for. Marking it
     // is the whole point: a reader who stops after one paragraph should have
     // the answer.
@@ -429,10 +439,8 @@ function renderAnswerBody(
 /**
  * One completed exchange: what was asked, and what came back with it.
  *
- * Its own component with its own citation-focus state, because there are now
- * several on screen at once. A single shared `activeCite` would highlight
- * source 3 in every answer that has one; the ids are scoped by turn for the
- * same reason.
+ * The citation selection belongs to the active turn so changing rounds closes
+ * its panel and removes its markers.
  */
 function ChatTurn({
   turn,
@@ -481,6 +489,12 @@ function ChatTurn({
                 {range ? range.calendar?.text ?? "时间范围未知" : "全部时间"}
               </span>
               {children}
+            </div>
+          )}
+
+          {turn.kind !== "clarification" && (
+            <div className="ask-note-trace">
+              <AnswerTrace turn={turn} />
             </div>
           )}
 
@@ -693,21 +707,6 @@ function ChatTurn({
               </ol>
             </details>
           )}
-
-          {/* The pipeline, as one line that opens. Everything the old footer,
-              the old progress panel and the old trace panel each said a piece
-              of is stated once here — including the timings, which now come
-              from the answer's own `stages_ms` rather than from progress
-              events a permalink never receives. */}
-          {/* The permalink lives on the funnel's own summary line now — see
-              `AnswerTrace`. Kept out here it had to sit either beside a
-              shrunken disclosure or below the whole open panel, and the second
-              put it a screen and a half from the control that moved it. */}
-          {turn.kind !== "clarification" && (
-            <div className="ask-foot">
-              <AnswerTrace turn={turn} />
-            </div>
-          )}
         </div>
       </div>
     </article>
@@ -723,13 +722,8 @@ function ChatTurn({
  */
 export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const [draft, setDraft] = useState<AskRequest>({ question: "" });
-  // The transcript, and the only thing that decides what is on screen. There is
-  // deliberately no "current answer" variable: that one was what the next
-  // question overwrote, and clearing it to show progress is what emptied the
-  // page mid-conversation.
   const [turns, setTurns] = useState<AnswerPayload[]>(initial ? [initial] : []);
-  // The question being answered right now, appended after the transcript rather
-  // than replacing any of it.
+  const [selectedTurn, setSelectedTurn] = useState<number | null>(null);
   const [pending, setPending] = useState<AskRequest | null>(null);
   const loading = pending !== null;
   const [error, setError] = useState<AskError | null>(null);
@@ -748,13 +742,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // renders, so the answer is never slower for them.
   const [suggestions, setSuggestions] = useState<string[]>([]);
 
-  // The conversation list, open only while the reader is choosing from it. It
-  // is a drawer, not a panel: leaving it open under the box would put a stack
-  // of other conversations between the answer and the next question.
   const [historyOpen, setHistoryOpen] = useState(false);
-
-  const bottom = useRef<HTMLDivElement | null>(null);
-  const box = useRef<HTMLDivElement | null>(null);
+  const reading = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const conversationRequest = useRef<AbortController | null>(null);
 
@@ -805,13 +794,18 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
 
   useEffect(loadThreads, [loadThreads]);
 
-  // Follow the conversation down as it grows. Only on submit: scrolling when
-  // the answer lands would move the page under a reader already reading the
-  // streamed copy of the same text.
+  const roundCount = turns.length + Number(loading);
+  const roundIndex = selectedTurn ?? roundCount - 1;
+  const activeTurn = turns[roundIndex];
+  const showPending = pending && roundIndex === turns.length;
+
   useEffect(() => {
-    if (pending)
-      bottom.current?.scrollIntoView({ behavior: scrollBehavior(), block: "end" });
-  }, [pending]);
+    reading.current?.scrollTo({ top: 0 });
+  }, [conversationId, roundIndex]);
+
+  function selectRound(index: number) {
+    setSelectedTurn(index === roundCount - 1 ? null : index);
+  }
 
   function clearProgress() {
     setPending(null);
@@ -843,6 +837,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       // Nothing to clean up if it was never stored.
     }
     setTurns([]);
+    setSelectedTurn(null);
     clearProgress();
     setSuggestions([]);
     setError(null);
@@ -866,24 +861,20 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       if (signal.aborted || restored.length === 0) return;
       setTurns(restored);
       setConversationId(id);
+      setSelectedTurn(null);
       setSuggestions([]);
       setAnswerWindowDraft(null);
       setRangeEditor(null);
       setDraft((prior) => ({ question: prior.question }));
       setError(null);
-      // The list has done its job. Leaving it open would keep a stack of other
-      // conversations under the one just opened, which is the shape the reader
-      // was looking at when they said the page was a pile of records.
       setHistoryOpen(false);
       try {
         sessionStorage.setItem("ahr:conversation", id);
       } catch {
         // Private mode or a full quota; the thread still works for this page.
       }
-      // To the top of the conversation, not the bottom: a thread being reopened
-      // is one to read from the beginning.
-      box.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
-      inputRef.current?.focus();
+      reading.current?.scrollTo({ top: 0 });
+      inputRef.current?.focus({ preventScroll: true });
     } catch {
       if (!signal.aborted) setError({ message: "这段对话没能打开，请重试" });
     }
@@ -900,6 +891,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     const { signal } = beginRequest();
     setError(null);
     setPending(request);
+    setSelectedTurn(null);
     setDraft((prior) => (prior.question === text ? { ...prior, question: "" } : prior));
     setRangeEditor(null);
     setSuggestions([]);
@@ -1029,16 +1021,85 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const dateTo = answerWindowDraft?.to ?? latestCalendar?.to ?? "";
   const retryDiffers = retry && (retry.question !== draft.question
     || retry.window?.from !== draft.window?.from || retry.window?.to !== draft.window?.to);
-  // Threads other than the open one. The open one is rendered in full above;
-  // listing it again would offer the reader a link to where they already are.
   const otherThreads = threads.filter(
     (t) => t.conversationId !== conversationId,
   );
 
   return (
-    <>
-      <div className="chat" ref={box}>
-        <div className="chat-log">
+    <div className="ask-workspace">
+      <aside className="ask-rail" aria-label="问答会话">
+        <button
+          type="button"
+          className="chat-new"
+          onClick={startFresh}
+          disabled={turns.length === 0 && !pending && !error}
+        >
+          <span aria-hidden="true">+</span> 新建对话
+        </button>
+        {otherThreads.length > 0 && (
+          <details
+            className="ask-history"
+            open={historyOpen}
+            onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
+          >
+            <summary className="ask-history-title">
+              历史对话
+              <span className="ask-history-count">{otherThreads.length} 段</span>
+              <span className="ask-history-note">公开</span>
+            </summary>
+
+            <ul className="ask-history-list">
+              {otherThreads.map((row) => (
+                <li key={row.conversationId} className="ask-history-row">
+                  <button
+                    type="button"
+                    className="ask-history-head"
+                    onClick={() => void resume(row.conversationId)}
+                    disabled={loading}
+                  >
+                    <span className="ask-history-q">{row.title}</span>
+                    <span className="ask-history-meta">
+                      {row.turns} 轮
+                      {row.lastAskedAt && ` · ${formatDate(row.lastAskedAt)}`}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </aside>
+      <div className="chat">
+        <nav className="ask-rounds" aria-label="当前对话轮次">
+          {roundCount > 0 ? (
+            <>
+              <span className="chat-head-count" aria-live="polite">
+                第 {roundIndex + 1} / {roundCount} 轮
+              </span>
+              <div className="ask-round-controls">
+                <button
+                  className="chat-secondary"
+                  type="button"
+                  disabled={roundIndex <= 0}
+                  onClick={() => selectRound(roundIndex - 1)}
+                >
+                  上一轮
+                </button>
+                <button
+                  className="chat-secondary"
+                  type="button"
+                  disabled={roundIndex >= roundCount - 1}
+                  onClick={() => selectRound(roundIndex + 1)}
+                >
+                  下一轮
+                </button>
+              </div>
+            </>
+          ) : (
+            <span className="chat-head-count">新对话</span>
+          )}
+        </nav>
+        <div className="chat-log" ref={reading}>
           {empty && (
             <div className="chat-empty">
               <h2 className="chat-empty-title">示例问题</h2>
@@ -1059,23 +1120,18 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             </div>
           )}
 
-          {turns.map((turn, index) => (
+          {activeTurn && (
             <ChatTurn
-              key={turn.queryId ?? index}
-              turn={turn}
-              index={index}
-              isLatest={index === turns.length - 1}
-              onEditQuestion={index === turns.length - 1 && !pending ? () => {
-                setDraft((prior) => ({ ...prior, question: turn.question ?? "" }));
+              key={activeTurn.queryId ?? roundIndex}
+              turn={activeTurn}
+              index={roundIndex}
+              isLatest={roundIndex === turns.length - 1}
+              onEditQuestion={roundIndex === turns.length - 1 && !pending ? () => {
+                setDraft((prior) => ({ ...prior, question: activeTurn.question ?? "" }));
                 inputRef.current?.focus();
               } : undefined}
             >
-              {/* Displaying the resolved window was half the promise. A reader
-                  who sees the wrong week should be able to fix it rather than
-                  conclude the system is broken; until now fixing it meant
-                  retyping the question and hoping. Newest turn only: re-asking
-                  is about what to do next. */}
-              {index === turns.length - 1 && !pending && (
+              {roundIndex === turns.length - 1 && !pending && (
                 <details className="ask-window">
                   <summary className="ask-window-toggle">改时间范围</summary>
                   <div className="ask-window-body">
@@ -1109,7 +1165,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                       type="button"
                       className="ask-window-apply"
                       disabled={loading || !answerWindowDraft || !dateFrom || !dateTo || dateFrom > dateTo}
-                      onClick={() => void ask(turn.question ?? "", { from: dateFrom, to: dateTo })}
+                      onClick={() => void ask(activeTurn.question ?? "", { from: dateFrom, to: dateTo })}
                     >
                       {latestCalendar?.wholeDays === false ? "按整日重问" : "用这个范围重问"}
                     </button>
@@ -1117,12 +1173,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 </details>
               )}
             </ChatTurn>
-          ))}
+          )}
 
-          {/* The turn in flight. An extra entry at the end of the transcript,
-              never a replacement for it — the previous answer stays exactly
-              where the reader left it while this one is written. */}
-          {pending && (
+          {showPending && (
             <article className="chat-turn is-pending">
               <header className="chat-ask">
                 <h2 className="chat-question">{pending.question}</h2>
@@ -1215,21 +1268,6 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               检索时间 <strong>{windowLabel(draft.window)}</strong>
               <span className="ask-range-chevron" aria-hidden="true" />
             </button>
-            <div className="chat-session">
-              {turns.length > 0 && (
-                <span className="chat-head-count" title={turns[0].question}>
-                  {turns.length} 轮
-                </span>
-              )}
-              <button
-                type="button"
-                className="chat-new"
-                onClick={startFresh}
-                disabled={turns.length === 0 && !pending && !error}
-              >
-                新建对话
-              </button>
-            </div>
           </div>
           <div id={rangeEditorId}>
             {rangeEditor && (
@@ -1332,47 +1370,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             )}
           </form>
         </div>
-        <div ref={bottom} />
       </div>
-
-      {/* Earlier conversations, one row per thread. Clicking reopens the whole
-          thread in the box above and keeps asking inside it — the resumable
-          unit is the conversation, not one line of it. */}
-      {otherThreads.length > 0 && (
-        <details
-          className="ask-history"
-          open={historyOpen}
-          onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
-        >
-          <summary className="ask-history-title">
-            历史对话
-            <span className="ask-history-count">{otherThreads.length} 段</span>
-            {/* 原文写的是「暂无账号体系……（M5 加鉴权后按人区分）」。里程碑编号
-                是内部路线图，对读者没有意义；他们只需要知道这些不是私人记录。 */}
-            <span className="ask-history-note">公开</span>
-          </summary>
-
-          <ul className="ask-history-list">
-            {otherThreads.map((row) => (
-              <li key={row.conversationId} className="ask-history-row">
-                <button
-                  type="button"
-                  className="ask-history-head"
-                  onClick={() => void resume(row.conversationId)}
-                  disabled={loading}
-                >
-                  <span className="ask-history-q">{row.title}</span>
-                  <span className="ask-history-meta">
-                    {row.turns} 轮
-                    {row.lastAskedAt && ` · ${formatDate(row.lastAskedAt)}`}
-                    <span className="ask-history-resume">继续这段对话 →</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </>
+    </div>
   );
 }

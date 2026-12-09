@@ -43,6 +43,8 @@ type RecordedAsk = {
 declare global {
   interface Window {
     asks: RecordedAsk[];
+    savedThreads: { conversationId: string; title: string; turns: number; lastAskedAt: string }[];
+    savedTurns: Record<string, object[]>;
     resolveSuggestions: (suggestions: string[]) => void;
   }
 }
@@ -66,9 +68,13 @@ test.beforeEach(async ({ context, page }) => {
   await page.addStyleTag({ path: resolve(__dirname, "../../src/app/globals.css") });
   await page.evaluate(() => {
     window.asks = [];
+    window.savedThreads = [];
+    window.savedTurns = {};
     window.fetch = async (input, init) => {
       const url = new URL(String(input), location.origin);
-      if (url.searchParams.has("threads")) return Response.json({ threads: [] });
+      if (url.searchParams.has("threads")) return Response.json({ threads: window.savedThreads });
+      const thread = url.searchParams.get("conversation");
+      if (thread) return Response.json({ turns: window.savedTurns[thread] ?? [] });
       if (url.searchParams.has("suggestions")) {
         return new Promise((resolve) => {
           window.resolveSuggestions = (suggestions) => resolve(Response.json({ suggestions }));
@@ -130,7 +136,98 @@ test("appends the final answer and keeps the conversation for follow-ups", async
     question: "接着问一个问题",
     conversationId: "first-thread",
   });
+  await expect(page.locator(".ask-body")).toHaveCount(0);
+  await page.getByRole("button", { name: "上一轮" }).click();
   await expect(page.locator(".ask-body")).toHaveText("已回答 第一条问题");
+  await page.getByRole("button", { name: "下一轮" }).click();
+  await expect(page.getByRole("status")).toHaveText("已提交，等待响应");
+});
+
+test("桌面长回答仅滚动阅读区，日期输入和历史都可直接操作", async ({ page }, info) => {
+  const viewport = { width: 1440, height: 900 };
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => {
+    window.savedThreads = [{
+      conversationId: "saved-thread",
+      title: "官方发布说明和迁移指南",
+      turns: 2,
+      lastAskedAt: "2026-12-09",
+    }];
+    window.savedTurns["saved-thread"] = ["发布说明在哪？", "历史版本有哪些变化？"].map((question, index) => ({
+      question,
+      queryId: "saved-answer-" + index,
+      conversationId: "saved-thread",
+      answerMarkdown: "已保存的回答",
+      citations: [],
+      limitations: [],
+      askedAt: "2026-12-09",
+    }));
+  });
+
+  const input = page.getByRole("textbox", { name: "问题" });
+  const submit = page.getByRole("button", { name: "提问", exact: true });
+  async function complete(question: string, index: number, fields: object) {
+    await input.fill(question);
+    await submit.click();
+    await page.evaluate(({ index, data }) => {
+      window.asks[index].stream.enqueue(Uint8Array.from(data));
+      window.asks[index].stream.close();
+    }, { index, data: answer(question, "workspace-" + index, { conversationId: "workspace", ...fields }) });
+    await expect(page.locator(".chat-question")).toHaveText(question);
+    await expect(page.locator(".ask-body")).toBeVisible();
+  }
+  await complete("OpenAI Java SDK 的发布说明在哪里？", 0, {});
+  const question = "OpenAI Java SDK v4.119.0 更新了什么？";
+  await complete(question, 1, {
+    askedAt: "2026-12-09T04:30:00Z",
+    plan: { time_range: null },
+    answerMarkdown: [
+      "这轮先核对 v4.119.0，再区分版本说明、迁移指引和相邻版本的变更。官方 GitHub 发布页是这一轮的主要来源 [1]。",
+      "### 版本与来源",
+      "目标版本为 **v4.119.0**。可从引用直接查看所用段落，然后打开完整发布说明 [1]。",
+      "### 阅读时的核对顺序",
+      "- 先确认页面上的 tag 与提问相符。\n- 再阅读变更列表对应条目。\n- 需要升级时，检查项目锁定的版本与运行环境。",
+      "### 与历史版本对照",
+      ...Array.from({ length: 20 }, (_, index) => "逐项对照 " + (index + 1) + "。按发布标签比较对应的官方段落。"),
+    ].join("\n\n"),
+    citations: [{
+      number: 1, title: "OpenAI Java SDK v4.119.0", itemId: "release",
+      sourceName: "OpenAI GitHub Releases", sourceTier: "primary",
+      url: "https://github.com/openai/openai-java/releases/tag/v4.119.0",
+      excerpt: "Release v4.119.0",
+    }],
+    metrics: { total_ms: 4800, stages_ms: { generate: 2500 }, channels: { dense: 37, sparse: 20 } },
+  });
+
+  await expect(page.locator(".chat-turn")).toHaveCount(1);
+  await expect(page.locator(".chat-head-count")).toHaveText("第 2 / 2 轮");
+  await expect(page.locator(".funnel")).not.toHaveAttribute("open", "");
+  await expect(page.getByRole("heading", { name: "版本与来源" })).toBeVisible();
+  const log = page.locator(".chat-log");
+  const before = await page.locator(".ask-form").boundingBox();
+  expect(before && before.y + before.height).toBeLessThanOrEqual(viewport.height);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height);
+  await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await log.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.locator(".ask-form").boundingBox()).toEqual(before);
+  await page.getByRole("button", { name: "上一轮" }).click();
+  await expect(page.locator(".chat-question")).toHaveText("OpenAI Java SDK 的发布说明在哪里？");
+  await page.getByRole("button", { name: "下一轮" }).click();
+  await expect(page.locator(".chat-question")).toHaveText(question);
+  expect(await log.evaluate(el => el.scrollTop)).toBe(0);
+  await page.getByRole("button", { name: /^检索时间/ }).click();
+  await expect(page.getByLabel("开始日期")).toBeInViewport();
+  await page.getByRole("button", { name: /^检索时间/ }).click();
+  await page.locator("summary.ask-history-title").click();
+  await expect(page.getByRole("button", { name: /官方发布说明和迁移指南/ })).toBeInViewport();
+  const workspace = await page.locator(".main-inner").boundingBox();
+  expect(workspace).not.toBeNull();
+  await page.screenshot({ path: info.outputPath("workspace-desktop.png"), clip: workspace!, animations: "disabled" });
+
+  await page.getByRole("button", { name: /官方发布说明和迁移指南/ }).click();
+  await expect(page.locator(".chat-question")).toHaveText("历史版本有哪些变化？");
+  await expect(page.locator(".chat-turn")).toHaveCount(1);
+  await expect(page.locator(".chat-head-count")).toHaveText("第 2 / 2 轮");
 });
 
 test("updates real progress and keeps refusal notes and retrieval details on demand", async ({ page }, info) => {
@@ -430,6 +527,7 @@ test("offers a clarification before distinguishing a refusal in the same thread"
     refusalReason: "检索范围内没有找到该实体的原文证据",
   }));
   await expect(page.locator(".ask-refusal")).toContainText("检索范围内没有找到该实体的原文证据");
+  await page.getByRole("button", { name: "上一轮" }).click();
   await expect(page.getByRole("status")).toHaveText(clarification);
 });
 
