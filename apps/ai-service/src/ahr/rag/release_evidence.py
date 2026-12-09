@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from ahr.rag.folding import ChunkFacts
+from ahr.rag.fusion import FusedHit
 from ahr.rag.retrieval import ChunkHit
 
 _VERSION = re.compile(
@@ -50,9 +51,9 @@ def requested_release_version(question: str) -> str | None:
     return single_release_version(question) if _RELEASE_DETAILS.search(question) else None
 
 
-def release_candidates(
-    question: str, version: str, hits: list[ChunkHit], facts: dict[str, ChunkFacts]
-) -> list[ChunkHit] | None:
+def release_candidates[ReleaseHit: (ChunkHit, FusedHit)](
+    question: str, version: str, hits: list[ReleaseHit], facts: dict[str, ChunkFacts]
+) -> list[ReleaseHit] | None:
     """Return the exact release's candidates, or None if its repository is ambiguous."""
     question_words = f" {' '.join(_WORD.findall(question.casefold()))} "
     repositories: set[str] = set()

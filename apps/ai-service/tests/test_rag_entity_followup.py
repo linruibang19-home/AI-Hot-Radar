@@ -28,12 +28,13 @@ class Release:
     url: str
     passage: str
     claim: str
+    subjects: frozenset[str] | None = None
 
 
 JAVA = Release(
     "java",
     "OpenAI Java SDK",
-    datetime(2026, 12, 5, 6, 7, tzinfo=UTC),
+    datetime(2026, 12, 5, 6, 7, 5, tzinfo=UTC),
     "https://github.com/openai/openai-java/releases/tag/v4.119.0",
     "api: group Completions usage and costs by completion window",
     "Java SDK 支持按 completion window 分组统计用量和费用",
@@ -122,7 +123,15 @@ def replay(monkeypatch: pytest.MonkeyPatch):
         "load_item_metadata",
         Mock(
             side_effect=lambda _, keys: {
-                key: {"subject_entities": {corpus[key].entity_id}} for key in keys
+                key: {
+                    "subject_entities": (
+                        corpus[key].subjects
+                        if corpus[key].subjects is not None
+                        else {corpus[key].entity_id}
+                    ),
+                    "published_at": corpus[key].published,
+                }
+                for key in keys
             }
         ),
     )
@@ -146,7 +155,11 @@ def _model(expected: Release | None) -> Mock:
     async def summarize(*, user_prompt: str, **_kwargs) -> tuple[str, TokenUsage]:
         assert expected is not None, "no provider call is expected"
         assert expected.passage in user_prompt
-        assert all(row.passage not in user_prompt for row in RELEASES.values() if row != expected)
+        assert all(
+            row.passage not in user_prompt
+            for row in RELEASES.values()
+            if row.passage != expected.passage
+        )
         return (
             json.dumps(
                 {
@@ -324,6 +337,88 @@ async def test_version_followup_when_rewrite_cannot_use_standby(
     assert llm.summarize.await_count == int(exact_present)
     if not exact_present:
         assert answer.metrics["refusal_cause"] == "missing_exact_release_evidence"
+
+
+@pytest.mark.parametrize("case", ["matching", "missing", "outside_window"])
+async def test_version_followup_with_production_subject_aliases(
+    replay, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    connection, _, turns = replay
+    scope = range_from_dates(date(2026, 12, 5), date(2026, 12, 5))
+    turns[:] = [
+        Turn(
+            "OpenAI Java SDK v4.119.0 的官方发布说明有哪些新增功能？",
+            ("OpenAI Java SDK v4.119.0 发布",),
+            (scope.start.isoformat(), scope.end.isoformat()),
+        )
+    ]
+
+    # Production: the question resolves to the SDK name, while the official
+    # accepted release's subjects are the vendor and repository slug.
+    subject_aliases = frozenset({"OpenAI", "openai-java"})
+    exact = replace(JAVA, subjects=subject_aliases)
+    corpus = connection.replay_corpus
+    corpus.clear()
+    corpus.update(
+        {
+            "previous": replace(
+                exact, url=exact.url.replace("v4.119.0", "v4.118.0"), passage="旧版发布说明"
+            ),
+            "python-same-tag": replace(
+                PYTHON,
+                published=JAVA.published,
+                url=PYTHON.url.replace("v2.9.0", "v4.119.0"),
+                subjects=frozenset({"OpenAI", "openai-python"}),
+            ),
+        }
+    )
+    if case != "missing":
+        corpus["exact"] = exact
+    if case == "outside_window":
+        # Deliberately return the release from one channel even though the
+        # reader overrode the date. The alias exemption must still reject it.
+        monkeypatch.setattr(
+            service,
+            "dense_search",
+            Mock(
+                return_value=[
+                    ChunkHit("exact", "exact", 1, JAVA.name, JAVA.name, "java", "primary")
+                ]
+            ),
+        )
+
+    rewrite = AsyncMock(side_effect=StandbyDeferredError("standby_deferred"))
+    monkeypatch.setattr(service, "rewrite", rewrite)
+    llm = _model(exact if case == "matching" else None)
+    generate = llm.summarize.side_effect
+
+    async def summarize(*, user_prompt, **kwargs):
+        assert corpus["previous"].passage not in user_prompt
+        return await generate(user_prompt=user_prompt, **kwargs)
+
+    llm.summarize.side_effect = summarize
+    override = (date(2026, 12, 4), date(2026, 12, 4)) if case == "outside_window" else None
+    result = await _ask(VERSION_QUESTION, llm, persist=False, window_override=override)
+
+    rewrite.assert_not_awaited()
+    assert result.plan and result.plan.time_range and result.plan.freshness_required
+    assert "OpenAI Java SDK v4.119.0" in result.plan.question
+    assert result.plan.time_range == (
+        range_from_dates(*override)
+        if override
+        else replace(scope, label=f"沿用对话 · {scope.label}")
+    )
+    assert result.metrics["channels"]["dense"] == (1 if override else len(corpus))
+    if case == "matching":
+        assert not result.refused
+        assert [(row.canonical_url, row.excerpt) for row in result.citations] == [
+            (JAVA.url, JAVA.passage),
+        ]
+        llm.summarize.assert_awaited_once()
+    else:
+        assert result.refused and not result.citations
+        assert result.metrics["refusal_cause"] == "missing_exact_release_evidence"
+        llm.summarize.assert_not_awaited()
 
 
 async def test_version_followup_clarifies_after_two_entities(replay) -> None:

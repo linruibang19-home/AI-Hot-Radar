@@ -313,6 +313,7 @@ async def retrieve(
     inherited_window: TimeRange | None = None,
     time_question: str | None = None,
     followup_entity_id: str | None = None,
+    required_release_version: str | None = None,
     corpus_cutoff: datetime | None = None,
 ) -> tuple[list[ChunkHit], Any, dict[str, Any]]:
     """The B4 pipeline, returning hits, the frozen plan, and what happened.
@@ -419,10 +420,28 @@ async def retrieve(
     fused = reciprocal_rank_fusion(channels)
     metadata = load_item_metadata(connection, sorted({h.content_item_id for h in fused}))
     if followup_entity_id:
+        # An accepted official release can be tagged with its repository slug
+        # or vendor rather than the SDK name used in the conversation. Only
+        # an exact tag from a uniquely identified official repository in the
+        # resolved date window can bypass the subject-id check.
+        exact_release_ids: set[str] = set()
+        if required_release_version and filter_window is not None and fused:
+            start, end = filter_window
+            in_window = [
+                hit
+                for hit in fused
+                if (published := metadata.get(hit.content_item_id, {}).get("published_at"))
+                is not None
+                and start <= published < end
+            ]
+            facts = load_chunk_facts(connection, [hit.chunk_id for hit in in_window])
+            exact = release_candidates(question, required_release_version, in_window, facts)
+            exact_release_ids = {hit.chunk_id for hit in exact or ()}
         excluded = {
             hit.chunk_id: DROPPED_ENTITY_SCOPE
             for hit in fused
-            if followup_entity_id
+            if hit.chunk_id not in exact_release_ids
+            and followup_entity_id
             not in metadata.get(hit.content_item_id, {}).get("subject_entities", ())
         }
         fused = [hit for hit in fused if hit.chunk_id not in excluded]
@@ -864,7 +883,7 @@ async def _from_cache(
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
     if required_release_version:
-        fingerprint += f"|required-release:{required_release_version}"
+        fingerprint += f"|required-release-v2:{required_release_version}"
     key = answer_key(
         question,
         fingerprint=fingerprint,
@@ -1173,6 +1192,7 @@ async def answer_question(
             inherited_window=inherited_window,
             time_question=asked,
             followup_entity_id=followup_entity_id,
+            required_release_version=required_release_version,
             corpus_cutoff=corpus_cutoff,
         )
         metrics["cache"] = cache_state.as_metrics()
