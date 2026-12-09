@@ -126,7 +126,7 @@ describe("what the reader is shown about the conversation", () => {
     // `claim` is the sentence the model wrote. Showing it where a source quote
     // belongs asks the reader to check the model against itself — on the one
     // control whose entire purpose is proving a fact is grounded.
-    expect(SOURCE).toContain("ask-citation-inline");
+    expect(SOURCE).toContain("<Dialog.Content");
     expect(SOURCE).toContain("citation.excerpt");
     // Both are shown; what matters is that they are never interchangeable.
     expect(SOURCE).toContain("本文据此写道");
@@ -225,10 +225,10 @@ describe("pipeline numbers have exactly one home", () => {
     expect(TRACE).toContain("展开全部");
   });
 
-  it("anchors the original excerpt to the paragraph that cited it", () => {
-    expect(SOURCE).toContain('[data-answer-block]');
-    expect(SOURCE).toContain("ask-citation-inline");
-    expect(SOURCE).toContain("citation.excerpt");
+  it("opens a focus-managed citation panel from the answer marker", () => {
+    expect(SOURCE).toContain('aria-haspopup="dialog"');
+    expect(SOURCE).toContain("onCloseAutoFocus");
+    expect(SOURCE).toContain("citationTrigger.current?.focus");
     expect(SOURCE).toContain("阅读原文");
   });
 });

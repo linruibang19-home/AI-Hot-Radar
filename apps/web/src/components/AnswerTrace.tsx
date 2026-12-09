@@ -144,7 +144,7 @@ function score(value: number | null) {
   return value === null ? "" : value.toFixed(4);
 }
 
-/** The four-step list, shown only while a question is still running. */
+/** A local waiting state followed by the latest confirmed server stage. */
 export function LiveProgress({
   stages,
 }: {
@@ -164,7 +164,7 @@ export function LiveProgress({
   return (
     <p className="ask-progress" role="status">
       <span aria-hidden="true" />
-      {stage ? labels[stage] ?? "正在查找原文" : "正在查找原文"}
+      {stage ? labels[stage] ?? "正在查找原文" : "已提交，等待响应"}
     </p>
   );
 }

@@ -14,8 +14,6 @@ import { expect, test } from "@playwright/test";
  * on the stream when it was the model being slow.
  */
 
-const STEP = ".ask-step";
-
 /** Sources collapse by default now; open them before asserting on the cards. */
 async function openSources(page: import("@playwright/test").Page) {
   const sources = page.locator(".ask-sources");
@@ -59,31 +57,15 @@ test.describe("ask", () => {
     await page.goto("/ask");
   });
 
-  test("progress appears long before the answer does", async ({ page }) => {
-    // The whole point of the stream. Generation alone is 5.7s at p50, so if
-    // the first paint waited for the answer this would time out.
+  test("the waiting status and Stop are available after submitting", async ({ page }) => {
     await page.setExtraHTTPHeaders({ ...UNCACHED, "x-forwarded-for": `198.51.100.${reader}` });
     await page.locator(".ask-input").fill("llama.cpp 最近发布了哪些版本？");
     await page.locator(".ask-submit").click();
 
-    await expect(page.locator(STEP).first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(".ask-step.is-done").first()).toBeVisible({
-      timeout: 30_000,
-    });
-  });
-
-  test("stages complete in pipeline order", async ({ page }) => {
-    await page.setExtraHTTPHeaders({ ...UNCACHED, "x-forwarded-for": `198.51.100.${reader}` });
-    await page.locator(".ask-input").fill("llama.cpp 最近发布了哪些版本？");
-    await page.locator(".ask-submit").click();
-
-    // "理解问题" resolves in under a millisecond; "生成回答" is last by
-    // several seconds. If frames were buffered and flushed together, both
-    // would land in the same paint and this ordering would not hold.
-    await expect(page.locator(STEP).first()).toHaveClass(/is-done/, {
-      timeout: 20_000,
-    });
-    await expect(page.locator(STEP).last()).not.toHaveClass(/is-done/);
+    await expect(page.locator(".ask-progress")).toBeVisible();
+    await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+    await expect(page.locator(".ask-body, .ask-refusal")).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator(".ask-progress")).toHaveCount(0);
   });
 
   test("an answer arrives with its sources, or is a stated refusal", async ({
@@ -151,8 +133,11 @@ test.describe("ask", () => {
     await expect(marker).toBeVisible();
     await marker.click();
 
-    await expect(page.locator(".ask-citation-inline, .ask-citation-preview")).toBeVisible();
-    await expect(page.locator(".ask-citation-inline, .ask-citation-preview").getByRole("link", { name: /阅读原文/ })).toBeVisible();
+    const panel = page.getByRole("dialog");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("link", { name: /阅读原文/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(marker).toBeFocused();
   });
 
   test("the resolved retrieval plan is shown", async ({ page }) => {
@@ -210,12 +195,12 @@ test.describe("ask", () => {
       timeout: 120_000,
     });
 
-    const trace = page.locator(".ask-trace");
+    const trace = page.locator("details.funnel");
     await expect(trace).toBeVisible();
     await expect(trace).not.toHaveAttribute("open", "");
 
     await trace.locator("summary").click();
-    await expect(page.locator(STEP)).toHaveCount(4);
+    await expect(trace.locator(".funnel-steps")).toBeVisible();
   });
 
   test("the previous answer survives asking a follow-up", async ({ page }) => {
@@ -304,6 +289,7 @@ test.describe("ask", () => {
 
     await page.locator(".chat-new").click();
     await expect(page.locator(".chat-turn")).toHaveCount(0);
-    await expect(page.locator(".chat-head-fresh")).toBeVisible();
+    await expect(page.locator(".chat-new")).toBeDisabled();
+    await expect(page.getByRole("textbox", { name: "问题" })).toBeFocused();
   });
 });

@@ -142,7 +142,7 @@ test("updates real progress and keeps refusal notes and retrieval details on dem
   await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
   const progress = page.locator(".ask-progress");
-  await expect(progress).toHaveText("正在查找原文");
+  await expect(progress).toHaveText("已提交，等待响应");
 
   for (const [stage, label] of [
     ["rerank", "正在筛选原文"],
@@ -262,6 +262,8 @@ for (const { name, viewport, narrow } of [
     await expect(trigger).toHaveText("检索时间 2026-12-03 至 2026-12-05");
 
     await submit.click();
+    await expect(page.getByRole("status")).toHaveText("已提交，等待响应");
+    await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
     const expected = { question, timeFrom: "2026-12-03", timeTo: "2026-12-05" };
     expect(await page.evaluate(() => window.asks[0].body)).toEqual(expected);
     await page.getByRole("button", { name: "停止", exact: true }).click();
@@ -300,30 +302,46 @@ for (const { name, viewport, narrow } of [
     await page.evaluate((data) => {
       window.asks[2].stream.enqueue(Uint8Array.from(data));
       window.asks[2].stream.close();
-    }, answer(question, "verified-answer", { answerMarkdown: "第一项更新 [1]，第二项更新 [2]。", citations }));
+    }, answer(question, "verified-answer", {
+      answerMarkdown: "第一项更新 [1]，第二项更新 [2]。\n\n- 官方发布文档列出了对应的功能变化 [2]。",
+      citations,
+      metrics: { total_ms: 4800, stages_ms: { generate: 2500 }, channels: { dense: 37, sparse: 20 } },
+    }));
     await expect(page.getByRole("alert")).toHaveCount(0);
-    const second = page.getByRole("button", { name: /^查看来源 2/ });
-    await second.click();
-    const evidence = narrow ? page.getByRole("dialog", { name: "官方公告 2" }) : page.getByRole("complementary", { name: "官方公告 2" });
+    await expect(page.getByRole("heading", { name: question })).toBeVisible();
+    await expect(page.locator(".ask-body")).toBeVisible();
+    await expect(page.locator(".funnel")).not.toHaveAttribute("open", "");
+    await expect(page.locator(".funnel-steps")).toBeHidden();
+    await page.screenshot({ path: info.outputPath("research-note.png"), animations: "disabled" });
+    // Open the second occurrence of the same number and return to that marker.
+    const second = page.getByRole("button", { name: /^查看来源 2/ }).last();
+    if (narrow) {
+      await second.click();
+    } else {
+      await second.focus();
+      await page.keyboard.press("Enter");
+    }
+    const evidence = page.getByRole("dialog", { name: "官方公告 2" });
+    await expect(evidence).toHaveAttribute("data-state", "open");
     await expect(evidence).toContainText("这是第 2 条引用对应的原文段落。");
     await expect(evidence).not.toContainText("这是第 1 条引用");
     await expect(evidence).toContainText("收录 2026-12-05");
     await expect(page.locator(".ask-sources")).not.toHaveAttribute("open", "");
-    if (narrow) {
-      const bounds = await evidence.boundingBox();
-      expect(bounds && Math.round(bounds.y + bounds.height)).toBe(viewport.height);
-    }
+    await expect(evidence.getByRole("button", { name: "关闭" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(evidence.getByRole("link", { name: /阅读原文/ })).toBeFocused();
     await page.screenshot({ path: info.outputPath("selected-citation.png"), animations: "disabled" });
+    const bounds = await evidence.boundingBox();
+    expect(bounds && Math.round(bounds.x + bounds.width)).toBe(viewport.width);
+    expect(bounds && Math.round(bounds.y + bounds.height)).toBe(viewport.height);
+    expect(bounds && (narrow ? bounds.y > 0 : bounds.y === 0 && bounds.x > 0)).toBe(true);
     const original = evidence.getByRole("link", { name: /阅读原文/ });
     await expect(original).toHaveAttribute("href", citations[1].url);
     const [popup] = await Promise.all([page.context().waitForEvent("page"), original.click()]);
     await expect(popup.getByRole("heading", { name: "原文页面" })).toBeVisible();
     await popup.close();
-    if (narrow) await page.keyboard.press("Escape");
-    else {
-      await expect(page.locator(".ask-body p + .ask-citation-inline")).toBeVisible();
-      await evidence.getByRole("button", { name: "关闭" }).click();
-    }
+    if (narrow) await evidence.getByRole("button", { name: "关闭" }).click();
+    else await page.keyboard.press("Escape");
     await expect(evidence).toHaveCount(0);
     await expect(second).toBeFocused();
 
