@@ -56,6 +56,7 @@ from typing import Any, cast
 import redis.asyncio as redis
 
 from ahr.rag.planner import DISPLAY_TIMEZONE
+from ahr.source_urls import DEEPSEEK_TARIFF_SECTIONS
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,32 @@ def corpus_fingerprint(connection: Any, *, freshness_required: bool) -> str:
     newest = row[1]
     day = newest.astimezone(DISPLAY_TIMEZONE).date().isoformat() if newest else "empty"
     return _digest("daily", day)
+
+
+_TARIFF_URL_HASHES = [
+    hashlib.sha256(url.encode()).hexdigest()
+    for section in DEEPSEEK_TARIFF_SECTIONS.values()
+    for url in (section, section.split("#", 1)[0])
+]
+
+
+def deepseek_tariff_fingerprint(connection: Any) -> str:
+    """Invalidate both on revised prices and when their new passages come online."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT ci.current_revision_id, ch.id, ch.embedding IS NOT NULL
+              FROM content_item ci
+              LEFT JOIN content_chunk ch ON ch.content_revision_id = ci.current_revision_id
+                                        AND ch.is_active
+             WHERE ci.canonical_url_hash = ANY(%s::bpchar[])
+               AND ci.source_tier = 'primary'
+             ORDER BY ci.id, ch.id
+            """,
+            (_TARIFF_URL_HASHES,),
+        )
+        rows = cursor.fetchall()
+    return _digest("deepseek-tariff", str(rows))
 
 
 # --- embeddings -------------------------------------------------------------

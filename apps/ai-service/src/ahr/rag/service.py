@@ -56,6 +56,7 @@ from ahr.rag.cache import (
     ANSWER_PIPELINE_VERSION,
     answer_key,
     corpus_fingerprint,
+    deepseek_tariff_fingerprint,
     get_answer,
     get_embedding,
     put_answer,
@@ -853,7 +854,7 @@ async def _from_cache(
     if notice := notice_question(question, plan):
         fingerprint += f"|dated-notice:{notice.subject}:{notice.perspective}"
     if current_pricing:
-        fingerprint += "|deepseek-current-price-v1"
+        fingerprint += f"|deepseek-current-price:{deepseek_tariff_fingerprint(connection)}"
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
     key = answer_key(

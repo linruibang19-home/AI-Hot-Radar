@@ -51,7 +51,7 @@ class FrozenFetch:
 
     async def fetch(self, url, *, etag=None, last_modified=None):
         body = self.pages[url]
-        returned = '"tariff-replay"'
+        returned = '"' + hashlib.sha256(body).hexdigest() + '"'
         if self.conditional and etag == returned:
             return FetchResult(url, url, 304, {"etag": returned}, b"")
         return FetchResult(
