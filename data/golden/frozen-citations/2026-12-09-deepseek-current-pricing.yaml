@@ -1,0 +1,44 @@
+asked_at: 2026-12-09T02:30:00+08:00
+question: deepseek最新模型有哪些？价格呢
+passages:
+  current-models:
+    title: "DeepSeek API · Models & Pricing"
+    publisher: DeepSeek API Docs
+    url: https://api-docs.deepseek.com/quick_start/pricing/#model-details
+    text: >
+      Current DeepSeek API model names and versions:
+      deepseek-flash serves DeepSeek-V4.1-Flash-1017.
+      deepseek-v4-pro serves DeepSeek-V4-Pro-0813.
+      The old API names deepseek-v4-flash and deepseek-v4-flash-vision-exp
+      are aliases for the current Flash version, not additional current models.
+  current-pricing:
+    title: "DeepSeek API · Models & Pricing: USD per million tokens"
+    publisher: DeepSeek API Docs
+    url: https://api-docs.deepseek.com/quick_start/pricing/
+    text: |
+      DeepSeek API pricing in USD per million tokens.
+      deepseek-flash peak: cache-hit input $0.006, cache-miss input $0.30, output $1.20 per million tokens.
+      deepseek-flash off-peak: cache-hit input $0.003, cache-miss input $0.15, output $0.60 per million tokens.
+      deepseek-v4-pro peak: cache-hit input $0.044, cache-miss input $1.32, output $3.96 per million tokens.
+      deepseek-v4-pro off-peak: cache-hit input $0.022, cache-miss input $0.66, output $1.98 per million tokens.
+  october-update:
+    title: DeepSeek-V4.1-Flash-1017 Update
+    publisher: DeepSeek API Changelog
+    url: https://api-docs.deepseek.com/updates/#deepseek-v41-flash-1017-update
+    published_at: 2026-10-17T00:00:00+08:00
+    text: >
+      On October 17 the DeepSeek API upgraded the Flash model to
+      DeepSeek-V4.1-Flash-1017, accessible as deepseek-flash.
+      The announcement says pricing was unchanged and does not list rates.
+  old-vision:
+    title: Historical launch of DeepSeek-V4-Flash-Vision-Exp
+    publisher: DeepSeek API Changelog
+    url: https://api-docs.deepseek.com/updates/#deepseek-v4-flash-vision-exp-release
+    published_at: 2026-08-21T00:00:00+08:00
+    text: >
+      On August 21 DeepSeek released the experimental multimodal model
+      under the name deepseek-v4-flash-vision-exp.
+      This release notice describes what was available on that date.
+cases:
+  with-pricing: [current-models, current-pricing, october-update, old-vision]
+  without-pricing: [current-models, october-update, old-vision]

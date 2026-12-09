@@ -126,7 +126,7 @@ describe("what the reader is shown about the conversation", () => {
     // `claim` is the sentence the model wrote. Showing it where a source quote
     // belongs asks the reader to check the model against itself — on the one
     // control whose entire purpose is proving a fact is grounded.
-    expect(SOURCE).toContain("cite-pop-excerpt");
+    expect(SOURCE).toContain("ask-citation-inline");
     expect(SOURCE).toContain("citation.excerpt");
     // Both are shown; what matters is that they are never interchangeable.
     expect(SOURCE).toContain("本文据此写道");
@@ -191,13 +191,11 @@ describe("pipeline numbers have exactly one home", () => {
     expect(TRACE).not.toMatch(/stages\.find\(/);
   });
 
-  it("keeps the funnel summary outside the disclosure it opens", () => {
-    // Collapsing the whole chain behind a click is the black box this feature
-    // exists to remove; forty rows open by default is a different kind of
-    // unreadable. The line states the funnel, the disclosure holds the evidence.
+  it("keeps engineering counts behind retrieval details", () => {
     const summary = TRACE.slice(TRACE.indexOf("<summary"), TRACE.indexOf("</summary>"));
-    expect(summary).toContain("funnel-steps");
-    expect(summary).toContain("召回");
+    expect(summary).toContain("检索详情");
+    expect(summary).not.toContain("funnel-steps");
+    expect(TRACE).toContain("funnel-steps");
   });
 
   it("counts the retrieval channels instead of asserting how many there are", () => {
@@ -214,13 +212,10 @@ describe("pipeline numbers have exactly one home", () => {
     expect(TRACE).not.toMatch(/metrics\.channels\.sparse/);
   });
 
-  it("shows the channels separately on the funnel line", () => {
-    // Collapsed into one 「召回 99」, the line read as a single search feeding
-    // the reranker — which is what the first person to see it asked about.
-    const summary = TRACE.slice(TRACE.indexOf("<summary"), TRACE.indexOf("</summary>"));
-    expect(summary).toContain("funnel-fan");
-    expect(summary).toContain("融合");
-    expect(summary).not.toContain("召回 <b>");
+  it("shows the channels separately in the open trace", () => {
+    const steps = TRACE.slice(TRACE.indexOf('className="funnel-steps"'), TRACE.indexOf('className="funnel-legend"'));
+    expect(steps).toContain("funnel-fan");
+    expect(steps).toContain("融合");
   });
 
   it("defaults the candidate table to what reached the model", () => {
@@ -230,15 +225,10 @@ describe("pipeline numbers have exactly one home", () => {
     expect(TRACE).toContain("展开全部");
   });
 
-  it("opens the folded source list when a citation number is clicked", () => {
-    // Clicking [n] scrolled to an entry inside a closed <details>, which does
-    // nothing, so the publisher link behind a citation could not be reached
-    // from the answer. The list must be opened before the scroll.
-    expect(SOURCE).toContain('id={`sources-${key}`}');
-    const focus = SOURCE.slice(SOURCE.indexOf("const focusCitation"));
-    expect(focus.indexOf("sources.open = true")).toBeGreaterThan(-1);
-    expect(focus.indexOf("sources.open = true")).toBeLessThan(focus.indexOf("scrollIntoView"));
-    // The tooltip cannot carry the link, so it says where the link is.
-    expect(SOURCE).toContain("点击编号查看来源与原文链接");
+  it("anchors the original excerpt to the paragraph that cited it", () => {
+    expect(SOURCE).toContain('[data-answer-block]');
+    expect(SOURCE).toContain("ask-citation-inline");
+    expect(SOURCE).toContain("citation.excerpt");
+    expect(SOURCE).toContain("阅读原文");
   });
 });

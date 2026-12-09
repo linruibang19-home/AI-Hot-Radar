@@ -147,19 +147,12 @@ test.describe("ask", () => {
       "refusal has no citations to reach",
     );
 
-    await openSources(page);
     const marker = page.locator(".cite-ref").first();
     await expect(marker).toBeVisible();
     await marker.click();
 
-    // The corresponding source must exist and become the highlighted one.
-    // Scoped to the turn: anchors are `cite-<queryId>-<n>` now that several
-    // answers share the page, because `#cite-3` in a three-turn conversation
-    // would have sent the reader to the oldest of three sources numbered 3.
-    const number = (await marker.textContent())?.trim();
-    await expect(
-      page.locator(".chat-turn").last().locator(`[id$="-${number}"].ask-source`),
-    ).toHaveClass(/is-active/);
+    await expect(page.locator(".ask-citation-inline, .ask-citation-preview")).toBeVisible();
+    await expect(page.locator(".ask-citation-inline, .ask-citation-preview").getByRole("link", { name: /阅读原文/ })).toBeVisible();
   });
 
   test("the resolved retrieval plan is shown", async ({ page }) => {
@@ -172,7 +165,6 @@ test.describe("ask", () => {
       timeout: 120_000,
     });
 
-    await expect(page.locator(".ask-plan-chip").first()).toBeVisible();
     await expect(page.locator(".ask-plan-range")).toBeVisible();
   });
 
@@ -237,7 +229,7 @@ test.describe("ask", () => {
       timeout: 120_000,
     });
 
-    const first = await page.locator(".chat-turn").first().locator(".chat-bubble").textContent();
+    const first = await page.locator(".chat-turn").first().locator(".chat-question").textContent();
 
     await page.locator(".ask-input").fill("它修复了什么问题？");
     await page.locator(".ask-submit").click();
@@ -245,7 +237,7 @@ test.describe("ask", () => {
     // Asserted *while the second turn is still running*, which is exactly the
     // moment the page used to go blank.
     await expect(page.locator(".chat-turn.is-pending")).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator(".chat-turn").first().locator(".chat-bubble")).toHaveText(
+    await expect(page.locator(".chat-turn").first().locator(".chat-question")).toHaveText(
       first ?? "",
     );
     await expect(page.locator(".chat-turn").first().locator(".ask-answer")).toBeVisible();
@@ -290,7 +282,7 @@ test.describe("ask", () => {
     // And the list closes behind it: leaving it open puts a stack of other
     // conversations between the reopened answer and the next question.
     await expect(page.locator(".ask-history")).not.toHaveAttribute("open", "");
-    await expect(page.locator(".chat-head-topic")).toHaveText(title);
+    await expect(page.locator(".chat-question").first()).toHaveText(title);
     await expect(page.locator(".chat-head-count")).toHaveText(`${turnCount} 轮`);
   });
 
@@ -307,7 +299,7 @@ test.describe("ask", () => {
     });
 
     // The header names the conversation the box is in.
-    await expect(page.locator(".chat-head-topic")).toContainText("llama.cpp");
+    await expect(page.locator(".chat-question").first()).toContainText("llama.cpp");
     await expect(page.locator(".chat-new")).toBeEnabled();
 
     await page.locator(".chat-new").click();

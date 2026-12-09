@@ -57,11 +57,8 @@ export default async function AskPermalinkPage({ params }: { params: Promise<{ i
     <>
       <header className="page-head">
         <BackLink href="/ask">返回问答</BackLink>
-        <h1 className="page-title">{conversation.question}</h1>
-        <p className="page-subtitle">
-          这是一次已保存的问答记录 · 引用与检索计划均为当时生成 ·
-          语料此后仍在更新，重新提问的结果可能不同
-        </p>
+        <h1 className="page-title">问答记录</h1>
+        <p className="page-subtitle">引用和检索范围来自这次已保存的回答。</p>
       </header>
 
       {/* The same panel, seeded. Re-rendering the answer here with a second

@@ -133,6 +133,52 @@ test("appends the final answer and keeps the conversation for follow-ups", async
   await expect(page.locator(".ask-body")).toHaveText("已回答 第一条问题");
 });
 
+test("updates real progress and keeps refusal notes and retrieval details on demand", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const question = "DeepSeek 最新模型有哪些？价格呢？";
+  const input = page.getByRole("textbox", { name: "问题" });
+  await input.fill(question);
+  await page.getByRole("button", { name: "提问", exact: true }).click();
+  await expect(page.getByRole("heading", { name: question, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+  const progress = page.locator(".ask-progress");
+  await expect(progress).toHaveText("正在查找原文");
+
+  for (const [stage, label] of [
+    ["rerank", "正在筛选原文"],
+    ["generate", "正在整理答案"],
+    ["support", "正在核对引用"],
+  ]) {
+    await page.evaluate((data) => window.asks[0].stream.enqueue(Uint8Array.from(data)), frame("stage", { stage }));
+    await expect(progress).toHaveText(label);
+  }
+
+  await page.evaluate((data) => {
+    const { stream } = window.asks[0];
+    stream.enqueue(Uint8Array.from(data));
+    stream.close();
+  }, answer(question, "pricing-evidence-gap", {
+    refused: true,
+    answerMarkdown: "",
+    refusalReason: "站内原文不足以确认现行报价。",
+    limitations: ["需要官方价目表来核实现行输入价和输出价。"],
+    plan: { query_type: "concept" },
+    metrics: { stages_ms: { sparse: 29033 }, total_ms: 58465, channels: { dense: 60, sparse: 40 } },
+  }));
+  await expect(progress).toHaveCount(0);
+  await expect(page.getByText("站内原文不足以确认现行报价。")).toBeVisible();
+  await expect(page.getByText("需要官方价目表", { exact: false })).toBeHidden();
+  await expect(page.locator(".funnel-steps")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("desktop-reading.png"), animations: "disabled" });
+  await page.getByText("查看核验说明").click();
+  await expect(page.getByText("需要官方价目表", { exact: false })).toBeVisible();
+  await page.getByText("检索详情").click();
+  await expect(page.locator(".funnel-steps")).toBeVisible();
+  await page.getByRole("button", { name: "修改问题" }).click();
+  await expect(input).toHaveValue(question);
+  await expect(input).toBeFocused();
+});
+
 test("restores a question when the stream closes before the final answer", async ({ page }) => {
   const input = page.getByRole("textbox", { name: "问题" });
   await input.fill("断流测试问题");
@@ -258,26 +304,28 @@ for (const { name, viewport, narrow } of [
     await expect(page.getByRole("alert")).toHaveCount(0);
     const second = page.getByRole("button", { name: /^查看来源 2/ });
     await second.click();
-    const evidence = narrow ? page.getByRole("dialog", { name: "官方公告 2" }) : page.locator(".ask-source.is-active");
+    const evidence = narrow ? page.getByRole("dialog", { name: "官方公告 2" }) : page.getByRole("complementary", { name: "官方公告 2" });
     await expect(evidence).toContainText("这是第 2 条引用对应的原文段落。");
     await expect(evidence).not.toContainText("这是第 1 条引用");
     await expect(evidence).toContainText("收录 2026-12-05");
+    await expect(page.locator(".ask-sources")).not.toHaveAttribute("open", "");
     if (narrow) {
-      await expect(page.locator(".ask-sources")).not.toHaveAttribute("open", "");
       const bounds = await evidence.boundingBox();
       expect(bounds && Math.round(bounds.y + bounds.height)).toBe(viewport.height);
     }
-    await page.screenshot({ path: info.outputPath("selected-citation.png") });
+    await page.screenshot({ path: info.outputPath("selected-citation.png"), animations: "disabled" });
     const original = evidence.getByRole("link", { name: /阅读原文/ });
     await expect(original).toHaveAttribute("href", citations[1].url);
     const [popup] = await Promise.all([page.context().waitForEvent("page"), original.click()]);
     await expect(popup.getByRole("heading", { name: "原文页面" })).toBeVisible();
     await popup.close();
-    if (narrow) {
-      await page.keyboard.press("Escape");
-      await expect(evidence).toHaveCount(0);
-      await expect(second).toBeFocused();
+    if (narrow) await page.keyboard.press("Escape");
+    else {
+      await expect(page.locator(".ask-body p + .ask-citation-inline")).toBeVisible();
+      await evidence.getByRole("button", { name: "关闭" }).click();
     }
+    await expect(evidence).toHaveCount(0);
+    await expect(second).toBeFocused();
 
     await trigger.click();
     await expect(from).toHaveValue("2026-12-03");
@@ -425,7 +473,7 @@ for (const { name, from, to, calendar } of timeCases) {
       ],
     }));
 
-    await expect(page.locator(".ask-plan-range")).toHaveText(calendar.text);
+    await expect(page.locator(".ask-plan-range")).toHaveText(`检索范围 · ${calendar.text}`);
     await page.locator(".funnel summary.funnel-line").click();
     const trace = page.locator(".funnel-facts dd").filter({ hasText: calendar.text });
     await expect(trace).toBeVisible();

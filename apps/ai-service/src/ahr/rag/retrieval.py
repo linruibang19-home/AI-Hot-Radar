@@ -523,13 +523,13 @@ def split_scripts(text: str) -> str:
     return _SCRIPT_BOUNDARY.sub(" ", text)
 
 
-def select_query_terms(
+def _select_query_terms(
     connection: Any,
     question: str,
     *,
     max_df_ratio: float = MAX_DOCUMENT_FREQUENCY_RATIO,
-) -> list[tuple[str, int]]:
-    """Distinctive lexemes from the question, with their document frequency.
+) -> tuple[int, list[tuple[str, int]]]:
+    """Return the active corpus size and distinctive lexemes with their frequency.
 
     Two things make this necessary rather than decorative.
 
@@ -565,7 +565,7 @@ def select_query_terms(
         )
         total = cursor.fetchone()[0] or 0
         if total == 0:
-            return []
+            return 0, []
 
         cursor.execute(
             """
@@ -592,7 +592,7 @@ def select_query_terms(
     # Rarest first: if the query has to be truncated, the discriminating terms
     # are the ones worth keeping.
     kept.sort(key=lambda pair: pair[1])
-    return kept
+    return total, kept
 
 
 def expand_vendor_aliases(connection: Any, entity_ids: frozenset[str]) -> list[str]:
@@ -711,19 +711,13 @@ def sparse_search(
     guard that keeps this channel precise.
     """
     text = question if not extra_terms else question + " " + " ".join(extra_terms)
-    terms = select_query_terms(connection, text, max_df_ratio=max_df_ratio)
+    total, terms = _select_query_terms(connection, text, max_df_ratio=max_df_ratio)
     if not terms:
         return []
 
     tsquery = " | ".join(_escape_lexeme(lexeme) for lexeme, _ in terms)
 
-    # ln(N/df), the standard IDF. `select_query_terms` already dropped df == 0
-    # and anything above the ceiling, so every value here is finite and positive.
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT count(*) FROM content_chunk WHERE is_active AND search_vector IS NOT NULL"
-        )
-        total = cursor.fetchone()[0] or 1
+    # Reuse N from the frequency ceiling so IDF does not repeat the corpus count.
     lexemes = [lexeme for lexeme, _ in terms]
     # Lexemes contributed by a resolved entity or one of its vendor aliases.
     # Tokenised through the same path as the query so the two agree by

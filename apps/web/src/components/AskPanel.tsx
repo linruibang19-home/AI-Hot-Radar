@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
 import { dayKey, formatDate } from "@/lib/datetime";
-import { queryTypeLabel } from "@/lib/query-type-label";
 
 /**
  * The conversation, as one box you keep talking to.
@@ -310,6 +309,10 @@ function windowLabel(window?: AskWindow) {
  * strips the ones that do not), so the only missing piece was making that
  * guarantee reachable.
  */
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+}
+
 function renderWithCitations(
   line: string,
   citations: Citation[],
@@ -345,45 +348,18 @@ function renderWithCitations(
     const first = seen !== undefined && !seen.has(number);
     if (first) seen.add(number);
 
-    // Hover shows the cited passage; clicking still scrolls to the full entry.
-    //
-    // The first version of this showed `claim` — the sentence *the model*
-    // wrote — in the position where a source quote belongs. On a panel whose
-    // entire purpose is proving a fact is grounded, that asks the reader to
-    // check the model against itself. `excerpt` is `content_chunk.body_text`,
-    // verbatim, and it leads; the claim follows, labelled as the assertion it
-    // is, so the two can never again be mistaken for each other.
     return (
-      <span key={index} className="cite-wrap">
-        <button
-          type="button"
-          id={turnKey && first ? `mark-${turnKey}-${number}` : undefined}
-          className={`cite-ref${active === number ? " is-active" : ""}`}
-          onClick={(event) => onFocus(number, event.currentTarget)}
-          aria-label={`查看来源 ${number}：${citation.title}`}
-        >
-          {number}
-        </button>
-        <span className="cite-pop" role="tooltip">
-          <span className="cite-pop-title">{citation.title}</span>
-          <span className="cite-pop-meta">
-            {citation.sourceName}
-            {evidenceDate(citation)}
-          </span>
-          {citation.excerpt && (
-            <span className="cite-pop-excerpt">{citation.excerpt}</span>
-          )}
-          {citation.claim && (
-            <span className="cite-pop-claim">
-              <em>本文据此写道：</em>
-              {citation.claim}
-            </span>
-          )}
-          {/* The tooltip cannot hold a link — it vanishes as the pointer
-              leaves the number — so it says where the link is. */}
-          <span className="cite-pop-hint">点击编号查看来源与原文链接</span>
-        </span>
-      </span>
+      <button
+        key={index}
+        type="button"
+        id={turnKey && first ? `mark-${turnKey}-${number}` : undefined}
+        className={`cite-ref${active === number ? " is-active" : ""}`}
+        onClick={(event) => onFocus(number, event.currentTarget)}
+        aria-label={`查看来源 ${number}：${citation.title}`}
+        aria-expanded={active === number}
+      >
+        {number}
+      </button>
     );
   });
 }
@@ -403,9 +379,11 @@ function renderAnswerBody(
   onFocus: (n: number, marker: HTMLButtonElement) => void,
   active: number | null,
   turnKey?: string,
+  preview?: { block: string; content: React.ReactNode },
 ) {
   const blocks: React.ReactNode[] = [];
   let bullets: string[] = [];
+  let blockIndex = 0;
   // Shared across every block, so "first occurrence" means first in the whole
   // answer rather than first in each paragraph.
   const seen = new Set<number>();
@@ -414,20 +392,18 @@ function renderAnswerBody(
     if (!bullets.length) return;
     const items = bullets;
     bullets = [];
+    const block = String(blockIndex++);
     blocks.push(
-      <ul key={`ul-${blocks.length}`} className="ask-points">
-        {items.map((item, index) => (
-          <li key={index}>
-            {renderWithCitations(
-              item,
-              citations,
-              onFocus,
-              active,
-              turnKey,
-              seen,
-            )}
-          </li>
-        ))}
+      <ul key={block} className="ask-points">
+        {items.map((item, index) => {
+          const itemBlock = `${block}-${index}`;
+          return (
+            <li key={itemBlock} data-answer-block={itemBlock}>
+              {renderWithCitations(item, citations, onFocus, active, turnKey, seen)}
+              {preview?.block === itemBlock && preview.content}
+            </li>
+          );
+        })}
       </ul>,
     );
   };
@@ -449,12 +425,13 @@ function renderAnswerBody(
     // The first prose block is the conclusion the prompt asks for. Marking it
     // is the whole point: a reader who stops after one paragraph should have
     // the answer.
-    const isLead = blocks.length === 0;
+    const block = String(blockIndex++);
     blocks.push(
-      <p key={`p-${blocks.length}`} className={isLead ? "ask-lead" : undefined}>
+      <p key={block} data-answer-block={block} className={block === "0" ? "ask-lead" : undefined}>
         {renderWithCitations(line, citations, onFocus, active, turnKey, seen)}
       </p>,
     );
+    if (preview?.block === block) blocks.push(preview.content);
   }
   flush();
   return blocks;
@@ -472,17 +449,19 @@ function ChatTurn({
   turn,
   index,
   isLatest,
+  onEditQuestion,
   children,
 }: {
   turn: AnswerPayload;
   index: number;
   isLatest: boolean;
+  onEditQuestion?: () => void;
   /** The editable time window, on the newest turn only — re-asking is about
       what to do next, not about editing something already answered. */
   children?: React.ReactNode;
 }) {
-  const [activeCite, setActiveCite] = useState<number | null>(null);
-  const [previewCite, setPreviewCite] = useState<Citation | null>(null);
+  const [preview, setPreview] = useState<{ citation: Citation; block?: string } | null>(null);
+  const activeCite = preview?.citation.number ?? null;
   const previewRef = useRef<HTMLDialogElement>(null);
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const previewTitle = useId();
@@ -490,72 +469,75 @@ function ChatTurn({
 
   useEffect(() => {
     const dialog = previewRef.current;
-    if (previewCite && dialog && !dialog.open) dialog.showModal();
-  }, [previewCite]);
+    if (preview && dialog && !dialog.open) dialog.showModal();
+  }, [preview]);
 
-  const focusCitation = (number: number, marker: HTMLButtonElement) => {
-    if (window.matchMedia("(max-width: 720px), (hover: none)").matches) {
-      const citation = turn.citations.find((row) => row.number === number);
-      if (citation) {
-        previewTrigger.current = marker;
-        setPreviewCite(citation);
-      }
+  function closePreview() {
+    setPreview(null);
+    previewTrigger.current?.focus({ preventScroll: true });
+  }
+
+  function focusCitation(number: number, marker: HTMLButtonElement) {
+    const citation = turn.citations.find((row) => row.number === number);
+    if (!citation) return;
+    if (preview?.citation.number === number && previewTrigger.current === marker) {
+      closePreview();
       return;
     }
-    setActiveCite(number);
-    // The source list is folded by default, and scrolling to an entry inside a
-    // closed <details> does nothing — so clicking [n] looked dead, and the
-    // publisher link behind it was unreachable from the answer (2026-09-24).
-    // Open it first; the list stays uncontrolled so the reader can fold it back.
-    const sources = document.getElementById(`sources-${key}`);
-    if (sources instanceof HTMLDetailsElement) sources.open = true;
-    document
-      .getElementById(`cite-${key}-${number}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
+    const modal = window.matchMedia("(max-width: 720px), (hover: none)").matches;
+    const block = modal ? undefined : marker.closest<HTMLElement>("[data-answer-block]")?.dataset.answerBlock;
+    previewTrigger.current = marker;
+    setPreview({ citation, block });
+  }
+
+  const citation = preview?.citation;
+  const citationContent = citation && (
+    <>
+      <div className="ask-citation-preview-head">
+        <h3 id={previewTitle}>{citation.title}</h3>
+        <button type="button" onClick={() => {
+          if (previewRef.current?.open) previewRef.current.close();
+          else closePreview();
+        }}>
+          关闭
+        </button>
+      </div>
+      <p className="ask-source-meta">
+        {citation.sourceName}{evidenceDate(citation)}
+      </p>
+      {citation.excerpt && <blockquote className="ask-source-excerpt">{citation.excerpt}</blockquote>}
+      <a className="ask-citation-original" href={citation.url} target="_blank" rel="noopener noreferrer">
+        阅读原文 ↗
+      </a>
+    </>
+  );
+  const inlinePreview = preview?.block !== undefined ? {
+    block: preview.block,
+    content: (
+      <aside key="citation-preview" className="ask-citation-inline" aria-labelledby={previewTitle} aria-live="polite">
+        {citationContent}
+      </aside>
+    ),
+  } : undefined;
+  const range = turn.plan?.time_range;
+  const limitations = turn.limitations;
 
   return (
     <article className={`chat-turn${isLatest ? " is-latest" : ""}`}>
-      <div className="chat-ask">
-        <span className="chat-avatar" aria-hidden="true">
-          你
-        </span>
-        <div className="chat-bubble">
-          {turn.question}
-          {turn.askedAt && (
-            <time className="chat-time">{formatDate(turn.askedAt)}</time>
-          )}
-        </div>
-      </div>
+      <header className="chat-ask">
+        <h2 className="chat-question">{turn.question}</h2>
+        {turn.askedAt && <time className="chat-time">{formatDate(turn.askedAt)}</time>}
+      </header>
 
       <div className="chat-reply">
-        <span className="chat-avatar is-ai" aria-hidden="true">
-          AI
-        </span>
         <div className="ask-answer">
-          {/* Two chips, not seven.
-              The row grew one chip per feature until it held the evidence
-              count, the source count, the alias expansion and the retrieval
-              cutoff — four numbers that also appeared further down the same
-              answer, twice more each. What has to be *here*, above the answer,
-              is only what silently changes what the answer can say: how the
-              question was read, and over what window. Everything else moved
-              into the funnel disclosure at the bottom, stated once. */}
-          {turn.kind !== "clarification" && turn.plan && (turn.plan.query_type || turn.plan.time_range) && (
+          {turn.kind !== "clarification" && turn.plan && (
             <div className="ask-plan">
-              {turn.plan.query_type && (
-                <span className="ask-plan-chip">
-                  {queryTypeLabel(turn.plan.query_type)}
-                </span>
-              )}
-              {turn.plan.time_range ? (
-                <span className="ask-plan-chip ask-plan-range">
-                  {turn.plan.freshness_required === false && "时间参考 "}
-                  {turn.plan.time_range.calendar?.text ?? "时间范围未知"}
-                </span>
-              ) : (
-                <span className="ask-plan-chip">全部时间</span>
-              )}
+              <span className="ask-plan-range">
+                {range && turn.plan.freshness_required === false ? "时间参考" : "检索范围"}
+                {" · "}
+                {range ? range.calendar?.text ?? "时间范围未知" : "全部时间"}
+              </span>
               {children}
             </div>
           )}
@@ -589,35 +571,32 @@ function ChatTurn({
             <p className="ask-kind" role="status">{turn.answerMarkdown}</p>
           ) : turn.refused ? (
             <div className="ask-refusal">
-              <strong>没有足够证据回答这个问题。</strong>
-              <p>
-                {turn.refusalReason ??
-                  "检索到的内容不足以支持一个可核实的回答。"}
-              </p>
-              <p className="ask-refusal-note">
-                这是刻意的：本站不会用模型的常识补答，没有来源支撑的内容不会显示。
-              </p>
-
-              {/* A refusal used to end here. The system knows exactly what it
-                  read; showing it turns a dead end into something the reader
-                  can act on — usually by noticing the window is wrong. */}
-              {turn.considered?.length > 0 && (
-                <div className="ask-considered">
-                  <p className="ask-considered-title">
-                    检索到但不足以支撑回答的内容：
-                  </p>
-                  <ul>
-                    {turn.considered.slice(0, 5).map((row) => (
-                      <li key={row.itemId}>
-                        <a href={`/items/${row.itemId}`}>{row.title}</a>
-                        <span className="ask-source-meta">
-                          {row.sourceName}
-                          {evidenceDate(row)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+              <strong>证据不足</strong>
+              <p>{turn.refusalReason || "站内原文不足以确认答案。"}</p>
+              {(limitations.length > 0 || turn.considered?.length > 0) && (
+                <details className="ask-evidence-notes">
+                  <summary>查看核验说明</summary>
+                  {limitations.length > 0 && (
+                    <ul className="ask-limitations">
+                      {limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+                    </ul>
+                  )}
+                  {turn.considered?.length > 0 && (
+                    <ul className="ask-limitations">
+                      {turn.considered.slice(0, 5).map((row) => (
+                        <li key={row.itemId}>
+                          <a href={`/items/${row.itemId}`}>{row.title}</a>
+                          <span className="ask-source-meta"> · {row.sourceName}{evidenceDate(row)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </details>
+              )}
+              {onEditQuestion && (
+                <button type="button" className="ask-edit-question" onClick={onEditQuestion}>
+                  修改问题
+                </button>
               )}
             </div>
           ) : (
@@ -628,43 +607,28 @@ function ChatTurn({
                 focusCitation,
                 activeCite,
                 key,
+                inlinePreview,
               )}
             </div>
           )}
 
-          {turn.limitations.length > 0 && (
-            <ul className="ask-limitations">
-              {turn.limitations.map((limitation) => (
-                <li key={limitation}>{limitation}</li>
-              ))}
-            </ul>
+          {!turn.refused && limitations.length > 0 && (
+            <div className="ask-answer-limits">
+              <strong>待核实</strong>
+              <ul className="ask-limitations">
+                {limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+              </ul>
+            </div>
           )}
 
-          {previewCite && (
+          {preview && !inlinePreview && (
             <dialog
               ref={previewRef}
               className="ask-citation-preview"
               aria-labelledby={previewTitle}
-              onClose={() => {
-                setPreviewCite(null);
-                previewTrigger.current?.focus({ preventScroll: true });
-              }}
+              onClose={closePreview}
             >
-              <div className="ask-citation-preview-head">
-                <h3 id={previewTitle}>{previewCite.title}</h3>
-                <button type="button" onClick={() => previewRef.current?.close()}>
-                  关闭
-                </button>
-              </div>
-              <p className="ask-source-meta">
-                {previewCite.sourceName}{evidenceDate(previewCite)}
-              </p>
-              {previewCite.excerpt && (
-                <blockquote className="ask-source-excerpt">{previewCite.excerpt}</blockquote>
-              )}
-              <a className="ask-citation-original" href={previewCite.url} target="_blank" rel="noopener noreferrer">
-                阅读原文 ↗
-              </a>
+              {citationContent}
             </dialog>
           )}
 
@@ -693,13 +657,9 @@ function ChatTurn({
                         type="button"
                         className="ask-source-no"
                         onClick={() => {
-                          setActiveCite(citation.number);
-                          document
-                            .getElementById(`mark-${key}-${citation.number}`)
-                            ?.scrollIntoView({
-                              behavior: "smooth",
-                              block: "center",
-                            });
+                          const marker = document.getElementById(`mark-${key}-${citation.number}`);
+                          marker?.focus({ preventScroll: true });
+                          marker?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
                         }}
                         title="回到答案里用到它的那句话"
                       >
@@ -885,7 +845,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // streamed copy of the same text.
   useEffect(() => {
     if (pending)
-      bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      bottom.current?.scrollIntoView({ behavior: scrollBehavior(), block: "end" });
   }, [pending]);
 
   function clearProgress() {
@@ -957,7 +917,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       }
       // To the top of the conversation, not the bottom: a thread being reopened
       // is one to read from the beginning.
-      box.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      box.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       inputRef.current?.focus();
     } catch {
       if (!signal.aborted) setError({ message: "这段对话没能打开，请重试" });
@@ -1113,18 +1073,11 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   return (
     <>
       <div className="chat" ref={box}>
-        {/* Which conversation this is, and the way out of it. 换个新话题 used to
-            live in the note under the composer — a line of explanatory text is
-            not where a control goes, and the reader looking for "new chat"
-            found nothing. */}
         <div className="chat-head">
           <div className="chat-head-what">
-            {conversationId && turns.length > 0 ? (
+            {turns.length > 0 ? (
               <>
-                <span className="ask-session-dot" aria-hidden="true" />
-                <span className="chat-head-topic" title={turns[0].question}>
-                  {turns[0].question}
-                </span>
+                <span className="chat-head-topic" title={turns[0].question}>当前对话</span>
                 <span className="chat-head-count">{turns.length} 轮</span>
               </>
             ) : (
@@ -1171,6 +1124,10 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               turn={turn}
               index={index}
               isLatest={index === turns.length - 1}
+              onEditQuestion={index === turns.length - 1 && !pending ? () => {
+                setDraft((prior) => ({ ...prior, question: turn.question ?? "" }));
+                inputRef.current?.focus();
+              } : undefined}
             >
               {/* Displaying the resolved window was half the promise. A reader
                   who sees the wrong week should be able to fix it rather than
@@ -1226,23 +1183,15 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               where the reader left it while this one is written. */}
           {pending && (
             <article className="chat-turn is-pending">
-              <div className="chat-ask">
-                <span className="chat-avatar" aria-hidden="true">
-                  你
-                </span>
-                <div className="chat-bubble">
-                  {pending.question}
-                  {pending.window && (
-                    <span className="chat-time">检索时间 {windowLabel(pending.window)}</span>
-                  )}
-                </div>
-              </div>
+              <header className="chat-ask">
+                <h2 className="chat-question">{pending.question}</h2>
+                {pending.window && (
+                  <span className="chat-time">检索时间 {windowLabel(pending.window)}</span>
+                )}
+              </header>
               <div className="chat-reply">
-                <span className="chat-avatar is-ai" aria-hidden="true">
-                  AI
-                </span>
-                <div className="ask-answer" aria-busy="true">
-                  {stages.length > 0 && <LiveProgress stages={stages} />}
+                <div className="ask-answer">
+                  <LiveProgress stages={stages} />
                   {/* `.ask-draft`, deliberately *not* `.ask-body`: a partial
                       answer and a verified one must not look the same to
                       anything reading the DOM. Reusing the class made "the
@@ -1251,13 +1200,10 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                       waited on `.ask-body` started asserting against a page
                       whose sources had not been delivered yet. */}
                   {streamed && (
-                    <div className="ask-draft">
+                    <div className="ask-draft" aria-busy="true">
                       {renderAnswerBody(streamed, [], () => {}, null)}
                     </div>
                   )}
-                  <p className="ask-meta ask-streaming" aria-live="polite">
-                    {streamed ? "正在生成…" : "正在检索证据…"}
-                  </p>
                 </div>
               </div>
             </article>
