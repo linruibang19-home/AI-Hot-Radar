@@ -1,21 +1,13 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
 import { dayKey, formatDate } from "@/lib/datetime";
 
 /**
- * The conversation, as one box you keep talking to.
- *
- * This was a search page wearing a chat feature. One answer occupied the page,
- * the next question replaced it, and the transcript existed only in the
- * database — so multi-turn worked end to end and was invisible, which is
- * indistinguishable from not existing. The rebuild inverts what is primary:
- * **`turns` is the page**, an append-only list, and there is no longer a
- * variable holding "the current answer" for the next question to overwrite.
- * The class of bug where submitting a follow-up blanked the screen is gone
- * structurally rather than by being handled.
+ * The saved transcript is append-only. In-flight requests live beside it.
  *
  * Two things here are not cosmetic. Citations are rendered from the server's
  * resolved list, never from anything the model wrote — a reference the model
@@ -356,6 +348,7 @@ function renderWithCitations(
         className={`cite-ref${active === number ? " is-active" : ""}`}
         onClick={(event) => onFocus(number, event.currentTarget)}
         aria-label={`查看来源 ${number}：${citation.title}`}
+        aria-haspopup="dialog"
         aria-expanded={active === number}
       >
         {number}
@@ -379,7 +372,6 @@ function renderAnswerBody(
   onFocus: (n: number, marker: HTMLButtonElement) => void,
   active: number | null,
   turnKey?: string,
-  preview?: { block: string; content: React.ReactNode },
 ) {
   const blocks: React.ReactNode[] = [];
   let bullets: string[] = [];
@@ -396,11 +388,9 @@ function renderAnswerBody(
     blocks.push(
       <ul key={block} className="ask-points">
         {items.map((item, index) => {
-          const itemBlock = `${block}-${index}`;
           return (
-            <li key={itemBlock} data-answer-block={itemBlock}>
+            <li key={index}>
               {renderWithCitations(item, citations, onFocus, active, turnKey, seen)}
-              {preview?.block === itemBlock && preview.content}
             </li>
           );
         })}
@@ -427,11 +417,10 @@ function renderAnswerBody(
     // the answer.
     const block = String(blockIndex++);
     blocks.push(
-      <p key={block} data-answer-block={block} className={block === "0" ? "ask-lead" : undefined}>
+      <p key={block} className={block === "0" ? "ask-lead" : undefined}>
         {renderWithCitations(line, citations, onFocus, active, turnKey, seen)}
       </p>,
     );
-    if (preview?.block === block) blocks.push(preview.content);
   }
   flush();
   return blocks;
@@ -460,65 +449,18 @@ function ChatTurn({
       what to do next, not about editing something already answered. */
   children?: React.ReactNode;
 }) {
-  const [preview, setPreview] = useState<{ citation: Citation; block?: string } | null>(null);
-  const activeCite = preview?.citation.number ?? null;
-  const previewRef = useRef<HTMLDialogElement>(null);
-  const previewTrigger = useRef<HTMLButtonElement>(null);
-  const previewTitle = useId();
+  const [citation, setCitation] = useState<Citation | null>(null);
+  const activeCite = citation?.number ?? null;
+  const citationTrigger = useRef<HTMLButtonElement>(null);
   const key = turn.queryId ?? `t${index}`;
 
-  useEffect(() => {
-    const dialog = previewRef.current;
-    if (preview && dialog && !dialog.open) dialog.showModal();
-  }, [preview]);
-
-  function closePreview() {
-    setPreview(null);
-    previewTrigger.current?.focus({ preventScroll: true });
-  }
-
   function focusCitation(number: number, marker: HTMLButtonElement) {
-    const citation = turn.citations.find((row) => row.number === number);
-    if (!citation) return;
-    if (preview?.citation.number === number && previewTrigger.current === marker) {
-      closePreview();
-      return;
-    }
-    const modal = window.matchMedia("(max-width: 720px), (hover: none)").matches;
-    const block = modal ? undefined : marker.closest<HTMLElement>("[data-answer-block]")?.dataset.answerBlock;
-    previewTrigger.current = marker;
-    setPreview({ citation, block });
+    const selected = turn.citations.find((row) => row.number === number);
+    if (!selected) return;
+    citationTrigger.current = marker;
+    setCitation(selected);
   }
 
-  const citation = preview?.citation;
-  const citationContent = citation && (
-    <>
-      <div className="ask-citation-preview-head">
-        <h3 id={previewTitle}>{citation.title}</h3>
-        <button type="button" onClick={() => {
-          if (previewRef.current?.open) previewRef.current.close();
-          else closePreview();
-        }}>
-          关闭
-        </button>
-      </div>
-      <p className="ask-source-meta">
-        {citation.sourceName}{evidenceDate(citation)}
-      </p>
-      {citation.excerpt && <blockquote className="ask-source-excerpt">{citation.excerpt}</blockquote>}
-      <a className="ask-citation-original" href={citation.url} target="_blank" rel="noopener noreferrer">
-        阅读原文 ↗
-      </a>
-    </>
-  );
-  const inlinePreview = preview?.block !== undefined ? {
-    block: preview.block,
-    content: (
-      <aside key="citation-preview" className="ask-citation-inline" aria-labelledby={previewTitle} aria-live="polite">
-        {citationContent}
-      </aside>
-    ),
-  } : undefined;
   const range = turn.plan?.time_range;
   const limitations = turn.limitations;
 
@@ -607,7 +549,6 @@ function ChatTurn({
                 focusCitation,
                 activeCite,
                 key,
-                inlinePreview,
               )}
             </div>
           )}
@@ -621,16 +562,40 @@ function ChatTurn({
             </div>
           )}
 
-          {preview && !inlinePreview && (
-            <dialog
-              ref={previewRef}
-              className="ask-citation-preview"
-              aria-labelledby={previewTitle}
-              onClose={closePreview}
-            >
-              {citationContent}
-            </dialog>
-          )}
+          <Dialog.Root
+            open={citation !== null}
+            onOpenChange={(open) => {
+              if (!open) setCitation(null);
+            }}
+          >
+            <Dialog.Portal>
+              <Dialog.Overlay className="ask-citation-overlay" />
+              <Dialog.Content
+                className="ask-citation-preview"
+                onCloseAutoFocus={(event) => {
+                  // Each turn can contain several markers for one citation.
+                  event.preventDefault();
+                  citationTrigger.current?.focus({ preventScroll: true });
+                }}
+              >
+                {citation && (
+                  <>
+                    <div className="ask-citation-preview-head">
+                      <Dialog.Title className="ask-citation-title">{citation.title}</Dialog.Title>
+                      <Dialog.Close className="ask-citation-close">关闭</Dialog.Close>
+                    </div>
+                    <Dialog.Description className="ask-source-meta">
+                      {citation.sourceName}{evidenceDate(citation)}
+                    </Dialog.Description>
+                    {citation.excerpt && <blockquote className="ask-source-excerpt">{citation.excerpt}</blockquote>}
+                    <a className="ask-citation-original" href={citation.url} target="_blank" rel="noopener noreferrer">
+                      阅读原文 ↗
+                    </a>
+                  </>
+                )}
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
 
           {turn.citations.length > 0 && (
             <details className="ask-sources" id={`sources-${key}`}>
@@ -1073,30 +1038,6 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   return (
     <>
       <div className="chat" ref={box}>
-        <div className="chat-head">
-          <div className="chat-head-what">
-            {turns.length > 0 ? (
-              <>
-                <span className="chat-head-topic" title={turns[0].question}>当前对话</span>
-                <span className="chat-head-count">{turns.length} 轮</span>
-              </>
-            ) : (
-              <span className="chat-head-fresh">新对话</span>
-            )}
-          </div>
-          <button
-            type="button"
-            className="chat-new"
-            onClick={startFresh}
-            // Disabled on an empty box rather than hidden: a control that
-            // disappears when it has nothing to do is one the reader cannot
-            // find when it does.
-            disabled={turns.length === 0 && !pending && !error}
-          >
-            ＋ 新建对话
-          </button>
-        </div>
-
         <div className="chat-log">
           {empty && (
             <div className="chat-empty">
@@ -1208,8 +1149,6 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               </div>
             </article>
           )}
-
-          <div ref={bottom} />
         </div>
 
         {/* The composer, pinned to the bottom of the box. It stays reachable
@@ -1254,27 +1193,44 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             </div>
           )}
 
-          <button
-            className="chat-secondary ask-range-trigger"
-            type="button"
-            aria-expanded={rangeEditor !== null}
-            aria-controls={rangeEditorId}
-            disabled={loading}
-            onClick={() => {
-              if (rangeEditor) {
-                setRangeEditor(null);
-                return;
-              }
-              const today = dayKey(new Date().toISOString()) ?? "";
-              setRangeEditor(draft.window ?? {
-                from: latestCalendar?.from ?? today,
-                to: latestCalendar?.to ?? today,
-              });
-            }}
-          >
-            检索时间 <strong>{windowLabel(draft.window)}</strong>
-            <span className="ask-range-chevron" aria-hidden="true" />
-          </button>
+          <div className="chat-tools">
+            <button
+              className="chat-secondary ask-range-trigger"
+              type="button"
+              aria-expanded={rangeEditor !== null}
+              aria-controls={rangeEditorId}
+              disabled={loading}
+              onClick={() => {
+                if (rangeEditor) {
+                  setRangeEditor(null);
+                  return;
+                }
+                const today = dayKey(new Date().toISOString()) ?? "";
+                setRangeEditor(draft.window ?? {
+                  from: latestCalendar?.from ?? today,
+                  to: latestCalendar?.to ?? today,
+                });
+              }}
+            >
+              检索时间 <strong>{windowLabel(draft.window)}</strong>
+              <span className="ask-range-chevron" aria-hidden="true" />
+            </button>
+            <div className="chat-session">
+              {turns.length > 0 && (
+                <span className="chat-head-count" title={turns[0].question}>
+                  {turns.length} 轮
+                </span>
+              )}
+              <button
+                type="button"
+                className="chat-new"
+                onClick={startFresh}
+                disabled={turns.length === 0 && !pending && !error}
+              >
+                新建对话
+              </button>
+            </div>
+          </div>
           <div id={rangeEditorId}>
             {rangeEditor && (
               <form
@@ -1376,6 +1332,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             )}
           </form>
         </div>
+        <div ref={bottom} />
       </div>
 
       {/* Earlier conversations, one row per thread. Clicking reopens the whole

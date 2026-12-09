@@ -1985,80 +1985,65 @@ summary:focus-visible {
   color: #fff;
 }
 
-.ask-citation-inline {
-  margin: 14px 0 18px;
-  padding: 12px 16px;
-  border-left: 2px solid var(--accent);
-  background: var(--bg);
-  overflow-wrap: anywhere;
-}
-
-.ask-citation-inline .ask-citation-preview-head button,
-.ask-citation-inline .ask-citation-original {
-  min-height: 32px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--accent-ink);
-  font-size: var(--fs-sm);
-}
-
-.ask-citation-inline .ask-citation-original {
-  margin-top: 6px;
-}
-
-.ask-citation-inline :is(button, a):hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .ask-citation-inline {
-    animation: ask-appear 140ms ease-out;
-  }
-}
-
-@keyframes ask-appear {
-  from { opacity: 0; }
+.ask-citation-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgb(20 31 29 / 20%);
 }
 
 .ask-citation-preview {
-  width: min(32rem, calc(100% - 24px));
-  max-height: 75dvh;
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 121;
+  width: min(29rem, 100%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 32px;
+  border-left: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 12px 32px rgb(15 23 42 / 18%);
-  overflow-wrap: anywhere;
-}
-
-.ask-citation-preview::backdrop {
-  background: rgb(15 23 42 / 34%);
+  box-shadow: -10px 0 32px rgb(24 31 30 / 10%);
 }
 
 .ask-citation-preview-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: 18px;
 }
 
-.ask-citation-preview-head h3 {
-  margin: 4px 0 0;
+.ask-citation-title {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.ask-citation-preview .ask-source-meta {
+  margin: 6px 0 26px;
+  color: var(--text-soft);
+}
+
+.ask-citation-preview .ask-source-excerpt {
+  margin: 0;
+  padding: 4px 0 4px 16px;
+  white-space: pre-wrap;
+  color: var(--text);
   font-size: var(--fs-lg);
 }
 
-.ask-citation-preview-head button,
+.ask-citation-close,
 .ask-citation-original {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: 44px;
   flex-shrink: 0;
   padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--surface);
   color: var(--accent-ink);
   font: inherit;
@@ -2066,22 +2051,46 @@ summary:focus-visible {
   cursor: pointer;
 }
 
+.ask-citation-close:hover {
+  background: var(--accent-soft);
+}
+
 .ask-citation-original {
-  margin-top: 14px;
+  margin-top: 26px;
   border-color: var(--accent-ink);
   background: var(--accent-ink);
   color: white;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .ask-citation-overlay[data-state="open"] {
+    animation: ask-overlay-in 160ms ease-out;
+  }
+
+  .ask-citation-preview[data-state="open"] {
+    animation: ask-citation-in 190ms ease-out;
+  }
+}
+
+@keyframes ask-overlay-in {
+  from { opacity: 0; }
+}
+
+@keyframes ask-citation-in {
+  from { transform: translate(var(--citation-enter-x, 12px), var(--citation-enter-y, 0)); }
+}
+
 @media (max-width: 720px) {
   .ask-citation-preview {
-    position: fixed;
+    --citation-enter-x: 0;
+    --citation-enter-y: 12px;
     inset: auto 0 0;
     width: 100%;
-    max-width: none;
-    margin: 0;
-    padding-bottom: calc(18px + env(safe-area-inset-bottom));
-    border-radius: 16px 16px 0 0;
+    max-height: 78dvh;
+    padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 14px 14px 0 0;
   }
 
   .cite-ref {
@@ -4130,123 +4139,104 @@ summary:focus-visible {
 
 /* ---------- the conversation box ----------------------------------------- */
 
-/* One bordered surface holding the whole exchange, with the composer fixed to
-   its lower edge. The page was previously form-on-top / answer-below / history-
-   below, which is a search results layout: it has no place for a second turn to
-   go, so the second turn took the first one's place. */
+/* The paper holds the transcript. Its tools sit together by the input. */
 .chat {
+  --note-gutter: clamp(24px, 4vw, 52px);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--surface);
-  overflow: clip;
 }
 
-/* Which conversation this is, and the way out of it. Pinned to the top of the
-   box so "start a new one" is in one fixed place however long the transcript
-   grows — it used to be a text chip inside the note under the composer, which
-   is where an explanation goes, not a control. */
-.chat-head {
+.chat-tools,
+.chat-session {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 4px 12px;
+}
+
+.chat-tools {
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px clamp(18px, 4vw, 44px);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.chat-head-what {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--fs-base);
-  color: var(--muted);
-}
-
-.chat-head-topic {
-  font-weight: 600;
-  color: var(--ink);
 }
 
 .chat-head-count {
+  color: var(--text-soft);
   font-size: var(--fs-sm);
-}
-
-.chat-head-fresh {
-  font-weight: 600;
-  color: var(--ink);
+  white-space: nowrap;
 }
 
 .chat-new {
-  flex-shrink: 0;
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--accent-ink);
   font: inherit;
   font-size: var(--fs-base);
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .chat-new:hover:not(:disabled) {
-  border-color: var(--accent);
   background: var(--accent-soft);
 }
 
 .chat-new:disabled {
-  background: var(--bg);
-  border-color: var(--border);
-  color: var(--muted-2);
-  font-weight: 400;
+  color: var(--muted);
   cursor: default;
 }
 
 .chat-log {
-  flex: 1;
-  padding: 26px clamp(18px, 4vw, 44px) 10px;
+  padding: 38px var(--note-gutter) 28px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 30px;
 }
 
 .chat-empty {
-  padding: 4px 0 8px;
+  max-width: 74ch;
 }
 
 .chat-empty-title {
   margin: 0;
-  color: var(--text);
-  font-size: var(--fs-lg);
-  line-height: 1.3;
+  color: var(--text-soft);
+  font-size: var(--fs-base);
+  line-height: 1.4;
 }
 
 .chat-empty .ask-examples {
+  gap: 6px 12px;
   margin: 10px 0 0;
+}
+
+.chat-empty .ask-example {
+  padding: 9px 10px;
+  border-color: var(--border-soft);
+  border-radius: 5px;
+  line-height: 1.5;
 }
 
 .chat-turn {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .chat-turn + .chat-turn {
   border-top: 1px solid var(--border);
-  padding-top: 24px;
+  padding-top: 30px;
 }
 
 .chat-question {
+  max-width: 44ch;
   margin: 0;
-  color: var(--ink);
-  font-size: clamp(1.2rem, 2vw, 1.6rem);
-  font-weight: 650;
-  line-height: 1.45;
+  color: var(--text);
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
@@ -4266,8 +4256,21 @@ summary:focus-visible {
 }
 
 .chat-reply :is(.ask-body, .ask-refusal, .ask-answer-limits, .ask-draft) {
-  max-width: 76ch;
+  max-width: 72ch;
   overflow-wrap: anywhere;
+}
+
+.chat-reply .ask-body {
+  color: var(--text);
+  font-size: var(--fs-lg);
+}
+
+.chat-reply .ask-lead {
+  color: var(--text);
+}
+
+.chat-reply .ask-plan {
+  margin-bottom: 14px;
 }
 
 .chat-reply .ask-draft {
@@ -4295,9 +4298,11 @@ summary:focus-visible {
 .chat-composer {
   position: sticky;
   bottom: 0;
-  padding: 14px clamp(18px, 4vw, 44px) 16px;
+  z-index: 1;
+  padding: 11px var(--note-gutter) 16px;
   border-top: 1px solid var(--border);
-  background: var(--surface);
+  border-radius: 0 0 10px 10px;
+  background: #faf9f6;
 }
 
 .chat-composer .ask-form {
@@ -4354,9 +4359,17 @@ summary:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-height: 34px;
   max-width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.ask-range-trigger:hover:not(:disabled) {
+  background: var(--accent-soft);
 }
 
 .ask-range-chevron {
@@ -4452,7 +4465,7 @@ summary:focus-visible {
 .ask-followup:focus-visible,
 .chat-composer button:focus-visible,
 .ask-range-inputs input:focus-visible,
-.ask-citation-preview-head button:focus-visible,
+.ask-citation-close:focus-visible,
 .ask-citation-original:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--accent) 20%, transparent);
   outline-offset: 2px;
@@ -4462,16 +4475,6 @@ summary:focus-visible {
   margin: 0 0 12px;
   padding-top: 0;
   border-top: 0;
-}
-
-.chat-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-  margin-top: 10px;
-  font-size: var(--fs-base);
-  color: var(--muted);
 }
 
 /* Reopening a stored thread. The row is one control, so the affordance has to
@@ -4488,7 +4491,12 @@ summary:focus-visible {
 
 @media (max-width: 720px) {
   .chat-log {
-    padding: 16px 14px 6px;
+    padding: 19px 14px 14px;
+    gap: 22px;
+  }
+
+  .chat-question {
+    font-size: var(--fs-xl);
   }
 
   .chat-composer {
@@ -4496,6 +4504,7 @@ summary:focus-visible {
   }
 
   .chat-secondary,
+  .chat-new,
   .ask-range-inputs input,
   .ask-range-apply {
     min-height: 44px;
