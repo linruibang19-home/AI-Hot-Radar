@@ -20,8 +20,10 @@ from typing import Any
 
 import trafilatura
 
+from ahr.ingestion.adapters.deepseek_tariff import discover_tariff
 from ahr.ingestion.errors import ParseFailedError
 from ahr.ingestion.models import DiscoveredDocument, DiscoveryBatch, SourceConfig, SourceCursor
+from ahr.source_urls import deepseek_tariff_locale
 
 # trafilatura's XML output marks headings as <head>, preserving the structure
 # its markdown output flattens. The Gemini changelog yields 129 dated headings
@@ -179,6 +181,9 @@ class DocsChangelogAdapter:
         )
         if response.not_modified:
             return DiscoveryBatch.unchanged(cursor)
+
+        if locale := deepseek_tariff_locale(source.discovery_url):
+            return discover_tariff(source, response, cursor, locale)
 
         body_text = response.text()
         content_type = (response.headers.get("content-type") or "").lower()
