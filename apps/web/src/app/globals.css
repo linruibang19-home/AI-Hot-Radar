@@ -130,7 +130,9 @@ a {
 }
 
 .nav-section + .nav-section {
-  margin-top: 22px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
 /* Section headings carry the primary/secondary split in the nav, so they are
@@ -161,7 +163,8 @@ a {
   margin-bottom: 2px;
   border-radius: 8px;
   font-size: var(--fs-md);
-  color: var(--muted);
+  font-weight: 550;
+  color: var(--text-soft);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -194,7 +197,7 @@ a {
 .nav-link-active {
   background: var(--accent-soft);
   color: var(--accent-ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .nav-link-active .nav-icon {
@@ -1142,6 +1145,8 @@ summary:focus-visible {
 
   .nav-section + .nav-section {
     margin-top: 6px;
+    padding-top: 0;
+    border-top: 0;
   }
 
   .nav-label {
@@ -2023,8 +2028,26 @@ summary:focus-visible {
 }
 
 .ask-citation-preview .ask-source-meta {
-  margin: 6px 0 26px;
+  margin: 8px 0 16px;
   color: var(--text-soft);
+}
+
+.ask-citation-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ask-citation-badges:not(:empty) {
+  margin-bottom: 18px;
+}
+
+.ask-citation-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 22px;
 }
 
 .ask-citation-preview .ask-source-excerpt {
@@ -2036,6 +2059,7 @@ summary:focus-visible {
 }
 
 .ask-citation-close,
+.ask-citation-item,
 .ask-citation-original {
   display: inline-flex;
   align-items: center;
@@ -2052,12 +2076,12 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-.ask-citation-close:hover {
+.ask-citation-close:hover,
+.ask-citation-item:hover {
   background: var(--accent-soft);
 }
 
 .ask-citation-original {
-  margin-top: 26px;
   border-color: var(--accent-ink);
   background: var(--accent-ink);
   color: white;
@@ -2129,13 +2153,6 @@ summary:focus-visible {
 
 .corroboration-badge:hover {
   text-decoration: underline;
-}
-
-.ask-source-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 
 .ask-source.is-active {
@@ -2282,9 +2299,54 @@ summary:focus-visible {
     color 0.15s ease;
 }
 
-.ask-source a {
-  font-weight: 600;
+.ask-source-content {
+  min-width: 0;
+}
+
+.ask-source-title {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
   line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ask-source-arrow {
+  margin-inline-start: 6px;
+  color: var(--accent-ink);
+}
+
+.ask-source-title:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ask-source-title:focus-visible,
+.ask-citation-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ask-source .ask-source-meta {
+  color: var(--muted);
+}
+
+.ask-source-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 4px 0 0;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .ask-source-meta {
@@ -4242,15 +4304,14 @@ summary:focus-visible {
 @media (min-width: 1050px) and (min-height: 510px) {
   .main:has(.ask-workspace) {
     height: 100dvh;
-    padding-block: 22px;
+    padding: 22px;
   }
 
   .main-inner:has(.ask-workspace) {
     display: flex;
     flex-direction: column;
     height: 100%;
-    max-width: 1240px;
-    margin-inline: auto;
+    max-width: none;
   }
 
   .main-inner:has(.ask-workspace) > .page-head {
@@ -4261,8 +4322,8 @@ summary:focus-visible {
   .ask-workspace {
     flex: 1;
     min-height: 0;
-    grid-template-columns: clamp(152px, 16vw, 225px) minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: clamp(172px, 14vw, 208px) minmax(0, 1fr);
+    gap: 12px;
   }
 
   .ask-rail {
@@ -4271,7 +4332,7 @@ summary:focus-visible {
     padding: 10px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: #eeefeb;
+    background: #edf1ef;
   }
 
   .ask-rail .chat-new {
@@ -4292,12 +4353,14 @@ summary:focus-visible {
   }
 
   .ask-workspace .chat {
+    --note-gutter: clamp(24px, 2.5vw, 40px);
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
     min-height: 0;
   }
 
   .ask-workspace .chat-log {
+    padding-top: 28px;
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;

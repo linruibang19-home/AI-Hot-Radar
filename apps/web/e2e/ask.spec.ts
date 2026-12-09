@@ -101,16 +101,13 @@ test.describe("ask", () => {
     const sources = page.locator(".ask-source");
     const count = await sources.count();
     for (let index = 0; index < count; index += 1) {
-      // Asserted on the outbound link specifically. The card's *first* anchor
-      // is now the internal detail page, so `.first()` would silently start
-      // testing something else — which is what it did when the card gained a
-      // second entry point.
-      const outbound = sources.nth(index).locator('a[target="_blank"][href^="http"]');
-      // A citation the server could not resolve has no business rendering:
-      // AHR-API-500 §4 has the server resolve them precisely so a reference
-      // the model invented cannot reach the page.
-      expect(await outbound.count()).toBeGreaterThan(0);
-      await expect(sources.nth(index).locator(".ask-source-no")).toContainText("[");
+      const row = sources.nth(index);
+      await expect(row.locator(".ask-source-no")).toContainText("[");
+      await row.locator(".ask-source-title").click();
+      const panel = page.getByRole("dialog");
+      await expect(panel.getByRole("link", { name: /阅读原文/ })).toHaveAttribute("href", /^https?:\/\//);
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
     }
   });
 
@@ -164,8 +161,8 @@ test.describe("ask", () => {
     // §6 boosts by source tier; the reader deciding whether to believe a claim
     // deserves the same signal the ranker had.
     await openSources(page);
-    const badges = page.locator(".ask-source .tier-badge");
-    expect(await badges.count()).toBeGreaterThan(0);
+    await page.locator(".ask-source-title").first().click();
+    await expect(page.getByRole("dialog").locator(".tier-badge")).toBeVisible();
   });
 
   test("a source links inward as well as outward", async ({ page }) => {
@@ -177,11 +174,10 @@ test.describe("ask", () => {
     test.skip((await page.locator(".ask-refusal").count()) > 0, "refusal has no sources");
 
     await openSources(page);
-    const source = page.locator(".ask-source").first();
-    // Inward to the site's own analysis, outward to the publisher. ADR-009
-    // keeps the publisher link; it is not replaced, only preceded.
-    await expect(source.locator('a[href^="/items/"]')).toBeVisible();
-    await expect(source.locator('a[target="_blank"][href^="http"]')).toBeVisible();
+    await page.locator(".ask-source-title").first().click();
+    const panel = page.getByRole("dialog");
+    await expect(panel.getByRole("link", { name: "站内详情" })).toHaveAttribute("href", /^\/items\//);
+    await expect(panel.getByRole("link", { name: /阅读原文/ })).toHaveAttribute("target", "_blank");
   });
 
   test("the retrieval trace survives the answer, collapsed", async ({ page }) => {

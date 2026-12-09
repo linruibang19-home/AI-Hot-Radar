@@ -38,6 +38,15 @@ interface Citation {
   excerpt?: string;
 }
 
+const CITATION_SNIPPET_LENGTH = 120;
+
+function citationSnippet(excerpt?: string) {
+  const text = excerpt?.trim().replace(/\s+/g, " ") ?? "";
+  const characters = Array.from(text);
+  if (characters.length <= CITATION_SNIPPET_LENGTH) return text;
+  return characters.slice(0, CITATION_SNIPPET_LENGTH).join("").trimEnd() + "…";
+}
+
 interface Considered {
   itemId: string;
   title: string;
@@ -459,6 +468,7 @@ function ChatTurn({
 }) {
   const [citation, setCitation] = useState<Citation | null>(null);
   const activeCite = citation?.number ?? null;
+  const citationTier = citation && TIERS[citation.sourceTier];
   const citationTrigger = useRef<HTMLButtonElement>(null);
   const key = turn.queryId ?? `t${index}`;
 
@@ -601,10 +611,34 @@ function ChatTurn({
                     <Dialog.Description className="ask-source-meta">
                       {citation.sourceName}{evidenceDate(citation)}
                     </Dialog.Description>
-                    {citation.excerpt && <blockquote className="ask-source-excerpt">{citation.excerpt}</blockquote>}
-                    <a className="ask-citation-original" href={citation.url} target="_blank" rel="noopener noreferrer">
-                      阅读原文 ↗
-                    </a>
+                    <div className="ask-citation-badges">
+                      {citationTier && (
+                        <span className={`tier-badge ${citationTier.className}`}>
+                          {citationTier.label}
+                        </span>
+                      )}
+                      {supportBadge(citation.supportScore)}
+                      {citation.independentSources > 1 && (
+                        <a
+                          className="corroboration-badge"
+                          href={citation.storySlug ? `/stories/${citation.storySlug}` : "/stories"}
+                        >
+                          {citation.independentSources} 家独立信源
+                        </a>
+                      )}
+                    </div>
+                    {citation.excerpt && (
+                      <blockquote className="ask-source-excerpt">{citation.excerpt}</blockquote>
+                    )}
+                    {citation.claim && (
+                      <p className="ask-source-claim">本文据此写道：{citation.claim}</p>
+                    )}
+                    <div className="ask-citation-links">
+                      <a className="ask-citation-item" href={`/items/${citation.itemId}`}>站内详情</a>
+                      <a className="ask-citation-original" href={citation.url} target="_blank" rel="noopener noreferrer">
+                        阅读原文 ↗
+                      </a>
+                    </div>
                   </>
                 )}
               </Dialog.Content>
@@ -621,17 +655,13 @@ function ChatTurn({
               </summary>
               <ol className="ask-source-list">
                 {turn.citations.map((citation) => {
-                  const tier = TIERS[citation.sourceTier];
+                  const snippet = citationSnippet(citation.excerpt);
                   return (
                     <li
                       key={citation.number}
                       id={`cite-${key}-${citation.number}`}
                       className={`ask-source${activeCite === citation.number ? " is-active" : ""}`}
                     >
-                      {/* The return leg. Clicking [n] in the answer brings you
-                          here; nothing brought you back, so a reader who had
-                          scrolled through eight sources had to hunt for the
-                          sentence that cited the one they were reading. */}
                       <button
                         type="button"
                         className="ask-source-no"
@@ -640,66 +670,25 @@ function ChatTurn({
                           marker?.focus({ preventScroll: true });
                           marker?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
                         }}
-                        title="回到答案里用到它的那句话"
+                        aria-label={`返回答案中的引用 ${citation.number}`}
                       >
                         [{citation.number}]
                       </button>
-                      <div>
-                        <div className="ask-source-head">
-                          {/* Internal first: the detail page carries the Chinese
-                              summary, entities and the event timeline. The
-                              publisher's own copy is one click further, never
-                              replaced. */}
-                          <a href={`/items/${citation.itemId}`}>
-                            {citation.title}
-                          </a>
-                          {tier && (
-                            <span className={`tier-badge ${tier.className}`}>
-                              {tier.label}
-                            </span>
-                          )}
-                          {/* M3's whole purpose, finally visible where it
-                              changes a reader's mind: this is not one outlet's
-                              word. */}
-                          {citation.independentSources > 1 && (
-                            <a
-                              className="corroboration-badge"
-                              href={
-                                citation.storySlug
-                                  ? `/stories/${citation.storySlug}`
-                                  : "/stories"
-                              }
-                            >
-                              {citation.independentSources} 家独立信源
-                            </a>
-                          )}
-                          {supportBadge(citation.supportScore)}
-                        </div>
+                      <div className="ask-source-content">
+                        <button
+                          type="button"
+                          className="ask-source-title"
+                          aria-haspopup="dialog"
+                          aria-expanded={activeCite === citation.number}
+                          onClick={(event) => focusCitation(citation.number, event.currentTarget)}
+                        >
+                          {citation.title}
+                          <span aria-hidden="true" className="ask-source-arrow">›</span>
+                        </button>
                         <div className="ask-source-meta">
-                          {citation.sourceName}
-                          {evidenceDate(citation)}
-                          {" · "}
-                          <a
-                            href={citation.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            阅读原文 ↗
-                          </a>
+                          {citation.sourceName}{evidenceDate(citation)}
                         </div>
-                        {/* Source first, claim second. The list had only the
-                            claim, labelled 「支撑：」 — which named the source's
-                            role while printing the model's words. */}
-                        {citation.excerpt && (
-                          <blockquote className="ask-source-excerpt">
-                            {citation.excerpt}
-                          </blockquote>
-                        )}
-                        {citation.claim && (
-                          <div className="ask-source-claim">
-                            本文据此写道：{citation.claim}
-                          </div>
-                        )}
+                        {snippet && <p className="ask-source-snippet">{snippet}</p>}
                       </div>
                     </li>
                   );
