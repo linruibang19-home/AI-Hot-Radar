@@ -28,6 +28,7 @@ KEYWORD_FTS_TOP_K = 40
 
 # AHR-RAG-400 §5: TEMPORAL_SQL topK.
 TEMPORAL_SQL_TOP_K = 40
+OFFICIAL_SOURCE_GROUPS = ("official", "official_cn")
 
 # A lexeme present in more than this share of chunks carries no retrieval
 # signal. Deriving the cut-off from the corpus rather than from a stopword list
@@ -221,6 +222,7 @@ def temporal_search(
     window: tuple[datetime, datetime],
     limit: int = TEMPORAL_SQL_TOP_K,
     content_type: str | None = None,
+    official_only: bool = False,
     entity_ids: frozenset[str] = frozenset(),
 ) -> list[ChunkHit]:
     """Chunks from items published inside the window, newest first.
@@ -255,6 +257,11 @@ def temporal_search(
                AND COALESCE(ci.published_at, ci.observed_at) >= %s
                AND COALESCE(ci.published_at, ci.observed_at) < %s
                AND (%s::text IS NULL OR ci.content_type = %s)
+               AND (NOT %s OR (
+                   ci.published_at IS NOT NULL
+                   AND s.source_tier = 'primary'
+                   AND s.source_group = ANY(%s::text[])
+               ))
                AND (cardinality(%s::uuid[]) = 0 OR EXISTS (
                     SELECT 1
                       FROM item_entity ie
@@ -269,6 +276,8 @@ def temporal_search(
                 window[1],
                 content_type,
                 content_type,
+                official_only,
+                list(OFFICIAL_SOURCE_GROUPS),
                 sorted(entity_ids),
                 sorted(entity_ids),
             ),
@@ -291,6 +300,58 @@ def temporal_search(
         )
         for row in rows[:limit]
     ]
+
+
+def named_capability_search(
+    connection: Any,
+    *,
+    models: list[str],
+    window: tuple[datetime, datetime],
+) -> dict[str, list[str]]:
+    """Retrieve current original passages by confirmed model, with quotas on both source types."""
+    if not models:
+        return {}
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH windowed AS MATERIALIZED (
+                SELECT ch.id, ch.body_text, ci.title, ci.published_at,
+                       s.source_tier = 'primary' AND s.source_group = ANY(%s::text[]) AS official
+                  FROM content_item ci
+                  JOIN content_revision cr ON cr.id = ci.current_revision_id
+                  JOIN content_chunk ch ON ch.content_revision_id = cr.id
+                  JOIN source s ON s.id = ci.source_id
+                 WHERE ch.is_active
+                   AND ci.duplicate_of_id IS NULL
+                   AND ci.published_at >= %s AND ci.published_at < %s
+            ), ranked AS (
+                SELECT m.model, w.id, w.official,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY m.model, w.official
+                           ORDER BY (strpos(lower(w.title), lower(m.model)) > 0) DESC,
+                                    w.published_at DESC, w.id
+                       ) AS rank
+                  FROM unnest(%s::text[]) AS m(model)
+                  JOIN windowed w ON strpos(lower(w.body_text), lower(m.model)) > 0
+                 WHERE w.body_text ~* %s
+            )
+            SELECT model, id::text FROM ranked
+             WHERE rank <= 6
+             ORDER BY rank, official DESC, model, id
+            """,
+            (
+                list(OFFICIAL_SOURCE_GROUPS),
+                *window,
+                models,
+                r"benchmarks?|evaluat|tested|accuracy|reasoning|coding|latency|scores?|"
+                r"supports?|outperform|基准|评测|实测|测试|准确率|推理|编程|延迟|跑分|支持",
+            ),
+        )
+        matches: dict[str, list[str]] = {}
+        for model, chunk_id in cursor.fetchall():
+            matches.setdefault(model, []).append(chunk_id)
+        return matches
 
 
 def load_chunk_texts(connection: Any, chunk_ids: list[str]) -> dict[str, str]:
