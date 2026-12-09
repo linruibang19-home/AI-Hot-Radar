@@ -162,5 +162,6 @@ def test_citations_without_siblings_cost_no_request() -> None:
 def test_the_trace_still_marks_what_retrieval_found() -> None:
     """The anchor is for the reader; the trace explains retrieval, which found the hit."""
     source = inspect.getsource(service.answer_question)
-    assert "trace.mark_cited(cited_hits)" in source
+    assert "cited_hits=cited_hits" in source
+    assert "trace.mark_cited(cited_hits)" in inspect.getsource(service._save_answer)
     assert source.index("cited_hits = ") < source.index("load_chunk_excerpts(")

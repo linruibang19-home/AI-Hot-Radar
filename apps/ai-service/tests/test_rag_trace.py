@@ -187,7 +187,7 @@ def test_nothing_in_the_pipeline_reads_the_trace_back() -> None:
 
 
 def test_a_failed_trace_write_does_not_lose_the_answer() -> None:
-    source = inspect.getsource(service.answer_question)
+    source = inspect.getsource(service._save_answer)
     persisted = source.index("persist_trace(")
     # Bounded by the block's own delimiters rather than by a character count.
     # A fixed ±300 window broke the moment a comment was added inside the try,

@@ -79,13 +79,28 @@ from ahr.rag.current_pricing import (
 )
 from ahr.rag.dated_notices import notice_question, resolve_notice
 from ahr.rag.dimensions import Candidate, apply_dimensions
-from ahr.rag.embeddings import EmbeddingClient
+from ahr.rag.embeddings import EmbeddingClient, EmbeddingUnavailableError
 from ahr.rag.folding import fold_by_story, load_chunk_facts, main_source_first
 from ahr.rag.fusion import apply_boosts, reciprocal_rank_fusion
 from ahr.rag.incremental import AnswerStream, JsonStringExtractor
 from ahr.rag.meta import answer_meta, looks_like_meta
+from ahr.rag.model_brief import (
+    BRIEF_SYSTEM_PROMPT,
+    COMPOSITE_BRIEF_VERSION,
+    brief_queries,
+    load_publishers,
+    prepare_evidence,
+    render_brief,
+    select_passages,
+)
 from ahr.rag.parent import expand as expand_parent
-from ahr.rag.planner import DISPLAY_TIMEZONE, TimeRange, plan_from_dict, range_from_dates
+from ahr.rag.planner import (
+    DISPLAY_TIMEZONE,
+    RetrievalPlan,
+    TimeRange,
+    plan_from_dict,
+    range_from_dates,
+)
 from ahr.rag.planner import plan as build_plan
 from ahr.rag.release_evidence import release_candidates, requested_release_version
 from ahr.rag.rerank import DEFAULT_TOP_N, RerankClient, RerankUnavailableError
@@ -315,7 +330,10 @@ async def retrieve(
     followup_entity_id: str | None = None,
     required_release_version: str | None = None,
     corpus_cutoff: datetime | None = None,
-) -> tuple[list[ChunkHit], Any, dict[str, Any]]:
+    frozen_plan: RetrievalPlan | None = None,
+    temporal_content_type: str | None = None,
+    use_temporal: bool = True,
+) -> tuple[list[ChunkHit], RetrievalPlan, dict[str, Any]]:
     """The B4 pipeline, returning hits, the frozen plan, and what happened.
 
     `trace` observes; it never decides. Every number it records is already
@@ -340,7 +358,7 @@ async def retrieve(
         await report(name, {"ms": stages[name], **detail})
 
     step = time.monotonic()
-    retrieval_plan = build_plan(
+    retrieval_plan = frozen_plan or build_plan(
         question,
         asked_at=asked_at,
         window_override=window_override,
@@ -401,12 +419,13 @@ async def retrieve(
     await mark("sparse", step, found=len(sparse), aliases=len(aliases))
 
     channels: dict[str, list[ChunkHit]] = {"dense": dense, "sparse": sparse}
-    if temporal_window is not None:
+    if use_temporal and temporal_window is not None:
         step = time.monotonic()
         temporal = temporal_search(
             connection,
             window=temporal_window,
             limit=TEMPORAL_SQL_TOP_K,
+            content_type=temporal_content_type,
             entity_ids=query_family_entities,
         )
         temporal_channel = "entity_temporal" if query_family_entities else "temporal"
@@ -843,6 +862,7 @@ async def _from_cache(
     time_question: str | None = None,
     followup_entity_id: str | None = None,
     required_release_version: str | None = None,
+    brief_plan: RetrievalPlan | None = None,
 ) -> tuple[Answer | None, _CacheState]:
     """Serve from cache when it is safe to, and report why when it is not.
 
@@ -854,7 +874,7 @@ async def _from_cache(
     Every failure path returns a miss. A cache that can break the feature is
     worse than no cache, so nothing here raises.
     """
-    plan = build_plan(
+    plan = brief_plan or build_plan(
         question,
         asked_at=asked_at,
         window_override=window_override,
@@ -880,6 +900,8 @@ async def _from_cache(
         fingerprint += f"|dated-notice:{notice.subject}:{notice.perspective}"
     if current_pricing:
         fingerprint += f"|deepseek-current-price:{deepseek_tariff_fingerprint(connection)}"
+    if brief_plan is not None:
+        fingerprint += f"|{COMPOSITE_BRIEF_VERSION}"
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
     if required_release_version:
@@ -894,6 +916,7 @@ async def _from_cache(
         fingerprint=fingerprint,
         allow_semantic=(
             not current_pricing
+            and brief_plan is None
             and required_release_version is None
             and requested_release_version(question) is None
         ),
@@ -906,6 +929,11 @@ async def _from_cache(
         await record(client, "exact")
         await report("cache", {"ms": int((time.monotonic() - step) * 1000), "outcome": "exact"})
         return _replay(stored, outcome="exact", similarity=None), state
+
+    if brief_plan is not None:
+        # Embedding the composite question would be wasted: each branch has its own query.
+        await record(client, "miss")
+        return None, state
 
     # Layer 2 needs the vector, so the embedding happens here rather than inside
     # `retrieve`, and is handed onward so it is only paid for once.
@@ -1129,6 +1157,25 @@ async def answer_question(
                 await _extend_thread(result, turns, conversation_id)
             return result
 
+        queries = brief_queries(question) if followup_entity_id is None else None
+        brief_plan = (
+            build_plan(
+                question,
+                asked_at=moment,
+                window_override=window_override,
+                inherited_window=inherited_window,
+                time_question=asked,
+            )
+            if queries
+            else None
+        )
+        if brief_plan is not None:
+            brief_plan = (
+                replace(brief_plan, freshness_required=True)
+                if brief_plan.time_range is not None
+                else None
+            )
+
         cached, cache_state = await _from_cache(
             connection,
             question,
@@ -1141,6 +1188,7 @@ async def answer_question(
             time_question=asked,
             followup_entity_id=followup_entity_id,
             required_release_version=required_release_version,
+            brief_plan=brief_plan,
         )
         if cached is not None:
             # A cache hit is still a turn. It used to return here untouched,
@@ -1178,6 +1226,38 @@ async def answer_question(
                 _persist(connection, cached)
                 await _extend_thread(cached, turns, conversation_id)
             return cached
+
+        if queries and brief_plan is not None and brief_plan.time_range is not None:
+            result = await _answer_model_brief(
+                connection,
+                queries=queries,
+                plan=brief_plan,
+                window=brief_plan.time_range,
+                embedder=embedder,
+                reranker=reranker,
+                llm=llm,
+                report=report,
+                trace=trace,
+                corpus_cutoff=corpus_cutoff,
+                standby=standby,
+                persist=persist,
+            )
+            result.question = asked
+            result.rewritten_question = rewritten
+            result.conversation_id = conversation_id
+            result.metrics["cache"] = cache_state.as_metrics()
+            result.metrics["total_ms"] = int((time.monotonic() - started) * 1000)
+            if persist:
+                await _save_answer(
+                    connection,
+                    result,
+                    trace,
+                    cache_state,
+                    turns,
+                    conversation_id,
+                    cited_hits=[citation.chunk_id for citation in result.citations],
+                )
+            return result
 
         hits, retrieval_plan, metrics = await retrieve(
             connection,
@@ -1727,36 +1807,225 @@ async def answer_question(
             considered=[] if credential_blocked else summarise_considered(evidence),
         )
         if persist:
-            _persist(connection, result)
-            # After `_persist`, which is what assigns the id the trace hangs
-            # off. Failing to write the trace must not lose the answer: the
-            # explanation is worth having, but not at the price of the thing it
-            # explains.
-            trace.mark_cited(cited_hits)
-            try:
-                persist_trace(connection, uuid.UUID(str(result.query_id)), trace)
-                connection.commit()
-                # Read straight back rather than serialising the recorder. The
-                # permalink already renders `load`'s shape, and building a
-                # second one here is how the live view and the saved view start
-                # disagreeing about the same answer. One indexed read of forty
-                # rows against a request that just spent ten seconds on the
-                # provider is not the cost worth optimising.
-                result.trace = load_trace(connection, str(result.query_id))
-            except Exception as exc:  # noqa: BLE001 - see above
-                connection.rollback()
-                logger.warning("retrieval trace not stored: %s", exc)
-
-            # Inside `persist`, not beside it. A cached answer carries the
-            # `queryId` its permalink points at, so caching an answer that was
-            # never recorded would hand out a link to nothing — and the
-            # evaluation runs with `persist=False` precisely so it does not
-            # leave 90 synthetic rows behind. It must not leave 90 cache
-            # entries behind either.
-            await _store_in_cache(result, cache_state)
-            await _extend_thread(result, turns, conversation_id)
-
+            await _save_answer(
+                connection,
+                result,
+                trace,
+                cache_state,
+                turns,
+                conversation_id,
+                cited_hits=cited_hits,
+            )
         return result
+
+
+async def _save_answer(
+    connection: Any,
+    result: Answer,
+    trace: RetrievalTrace,
+    cache_state: _CacheState,
+    turns: list[Turn],
+    conversation_id: str | None,
+    *,
+    cited_hits: list[str],
+) -> None:
+    _persist(connection, result)
+    trace.mark_cited(cited_hits)
+    try:
+        persist_trace(connection, uuid.UUID(str(result.query_id)), trace)
+        connection.commit()
+        result.trace = load_trace(connection, str(result.query_id))
+    except Exception as exc:  # noqa: BLE001 - the answer is already recorded
+        connection.rollback()
+        logger.warning("retrieval trace not stored: %s", exc)
+
+    # The cache carries the permalink, so only cache a persisted answer.
+    await _store_in_cache(result, cache_state)
+    await _extend_thread(result, turns, conversation_id)
+
+
+async def _answer_model_brief(
+    connection: Any,
+    *,
+    queries: tuple[str, str],
+    plan: RetrievalPlan,
+    window: TimeRange,
+    embedder: EmbeddingClient,
+    reranker: RerankClient | None,
+    llm: LlmClient,
+    report: StageReporter,
+    trace: RetrievalTrace,
+    corpus_cutoff: datetime | None,
+    standby: StandbyPurpose | None,
+    persist: bool,
+) -> Answer:
+    release_hits, _, metrics = await retrieve(
+        connection,
+        queries[0],
+        embedder=embedder,
+        reranker=reranker,
+        asked_at=plan.asked_at,
+        frozen_plan=plan,
+        temporal_content_type="model_release",
+        corpus_cutoff=corpus_cutoff,
+        on_stage=report,
+        trace=trace,
+    )
+    started = time.monotonic()
+    capability_trace = RetrievalTrace()
+    capability_hits: list[ChunkHit] = []
+    capability_channels: dict[str, int] = {}
+    capability_degraded: list[str] = []
+    if release_hits:
+        try:
+            capability_hits, _, capability_metrics = await retrieve(
+                connection,
+                queries[1],
+                embedder=embedder,
+                reranker=reranker,
+                asked_at=plan.asked_at,
+                frozen_plan=plan,
+                use_temporal=False,
+                corpus_cutoff=corpus_cutoff,
+                trace=capability_trace,
+            )
+            capability_channels = capability_metrics["channels"]
+            capability_degraded = capability_metrics["degraded"]
+        except EmbeddingUnavailableError:
+            capability_degraded = ["embed"]
+            logger.warning("model brief capability embedding unavailable")
+    capability_ms = int((time.monotonic() - started) * 1000)
+    metrics["stages_ms"]["capability_retrieval"] = capability_ms
+    metrics["retrieval_ms"] += capability_ms
+    for chunk_id, candidate in capability_trace.candidates.items():
+        trace.candidates.setdefault(chunk_id, candidate)
+
+    started = time.monotonic()
+    publishers = load_publishers(
+        connection, sorted({hit.content_item_id for hit in [*release_hits, *capability_hits]})
+    )
+    release_ids = select_passages(release_hits, publishers, release=True)
+    capability_ids = select_passages(capability_hits, publishers, release=False)
+    evidence = prepare_evidence(
+        load_evidence(connection, release_ids, limit=len(release_ids)),
+        load_evidence(connection, capability_ids, limit=len(capability_ids)),
+        window,
+    )
+    trace.record_outcomes({item.chunk_id: EVIDENCE_UNCITED for item in evidence.passages})
+    metrics["model_brief"] = {
+        "release": {
+            "query": queries[0],
+            "channels": metrics["channels"],
+            "evidence": len(evidence.releases),
+        },
+        "capability": {
+            "query": queries[1],
+            "channels": capability_channels,
+            "degraded": capability_degraded,
+            "evidence": len(evidence.capabilities),
+        },
+    }
+    metrics["evidence"] = len(evidence.passages)
+    metrics["selection"] = {
+        "distinct_sources": len({item.source_name for item in evidence.passages}),
+    }
+    metrics["stages_ms"]["select"] = int((time.monotonic() - started) * 1000)
+    await report(
+        "select", {"ms": metrics["stages_ms"]["select"], "evidence": len(evidence.passages)}
+    )
+
+    result = Answer(
+        question=plan.question,
+        answer_markdown="",
+        citations=[],
+        plan=plan,
+        asked_at=plan.asked_at,
+        metrics=metrics,
+        refused=True,
+    )
+    if not evidence.releases:
+        result.refusal_reason = "检索范围内缺少厂商发布原文"
+        metrics["refusal_cause"] = "missing_model_release_evidence"
+        return result
+
+    started = time.monotonic()
+    await report("generate", {"ms": 0, "started": True})
+    try:
+        with standby_for(standby):
+            raw, usage = await llm.summarize(
+                system_prompt=BRIEF_SYSTEM_PROMPT,
+                user_prompt=evidence.prompt(plan.question, plan),
+                json_mode=True,
+            )
+    except LlmUnavailableError:
+        result.refusal_reason = "生成服务不可用"
+        metrics["refusal_cause"] = "generation_unavailable"
+        return result
+    metrics["stages_ms"]["generate"] = int((time.monotonic() - started) * 1000)
+    metrics.update(
+        prompt_version=COMPOSITE_BRIEF_VERSION,
+        prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens,
+        cached_tokens=usage.cached_tokens,
+        model_config_version=usage.model.version if usage.model else llm.model_config_version,
+    )
+    result.model = usage.model.name if usage.model else llm.model_name
+    _record_answer_usage(
+        connection,
+        client=llm,
+        usage=usage,
+        serving=persist,
+        prompt_version=COMPOSITE_BRIEF_VERSION,
+    )
+
+    # The brief renderer checks the date, exact source text, model identity and evidence lane
+    # before a claim can be emitted. Speculative or partially validated drafts are never streamed.
+    markdown, claims, limitations = render_brief(raw, evidence, publishers, window)
+    text, citations, _, limitations = bind_citations(
+        markdown, claims, evidence.passages, limitations
+    )
+    cited_chunks = {citation.chunk_id for citation in citations}
+    credential_kinds = credential_labels(
+        "\n".join(
+            [
+                text,
+                *limitations,
+                *(item.title for item in evidence.passages),
+                *(
+                    item.text[:EXCERPT_CHARS]
+                    for item in evidence.passages
+                    if item.chunk_id in cited_chunks
+                ),
+            ]
+        )
+    )
+    metrics["security"] = {
+        "credential_output_blocked": bool(credential_kinds),
+        "credential_kinds": list(credential_kinds),
+    }
+    if credential_kinds:
+        result.refusal_reason = "回答触发敏感凭据输出保护"
+        metrics["refusal_cause"] = "credential_policy"
+        return result
+
+    result.considered = summarise_considered(evidence.passages)
+    result.limitations = limitations
+    if (
+        not text
+        or not citations
+        or check_invariants(text, citations, evidence.passages, refused=False)
+    ):
+        result.refusal_reason = "缺少可核实的模型发布证据"
+        metrics["refusal_cause"] = "missing_verified_model_release"
+        return result
+
+    excerpts = load_chunk_excerpts(connection, [citation.chunk_id for citation in citations])
+    for citation in citations:
+        citation.excerpt = excerpts.get(citation.chunk_id, "")
+    result.answer_markdown = text
+    result.citations = citations
+    result.refused = False
+    return result
 
 
 HISTORY_LIMIT = 20
@@ -1911,7 +2180,12 @@ def load_conversation(connection: Any, query_id: str) -> dict[str, Any] | None:
 
 
 def _record_answer_usage(
-    connection: Any, *, client: LlmClient, usage: TokenUsage, serving: bool
+    connection: Any,
+    *,
+    client: LlmClient,
+    usage: TokenUsage,
+    serving: bool,
+    prompt_version: str = ANSWER_PROMPT_VERSION,
 ) -> None:
     """Record one answer's provider-reported token usage (AHR-QSO-700 §5).
 
@@ -1949,7 +2223,7 @@ def _record_answer_usage(
                     uuid.uuid4(),
                     operation,
                     model.name,
-                    ANSWER_PROMPT_VERSION,
+                    prompt_version,
                     row.prompt_tokens,
                     row.completion_tokens,
                     row.cached_tokens,
@@ -2087,7 +2361,8 @@ def _persist(connection: Any, answer: Answer) -> None:
                 Json(
                     {
                         "model": answer.model,
-                        "prompt_version": ANSWER_PROMPT_VERSION,
+                        "prompt_version": answer.metrics.get("prompt_version")
+                        or ANSWER_PROMPT_VERSION,
                         "model_config_version": answer.metrics.get("model_config_version"),
                         "thinking_enabled": answer.metrics.get("thinking_enabled", False),
                     }

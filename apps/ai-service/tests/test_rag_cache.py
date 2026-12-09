@@ -293,14 +293,13 @@ def test_an_unrecorded_answer_is_not_cached() -> None:
     entries behind instead — each carrying a null `queryId`, so a later visitor
     hitting one would receive an answer whose permalink points at nothing."""
     source = inspect.getsource(service.answer_question)
-    store = source.index("_store_in_cache(")
-    guard = source.index("if persist:")
-
-    assert guard < store
-    # And it is inside that block, not merely after it: same indentation as the
-    # persistence calls it belongs with.
-    line = next(ln for ln in source.splitlines() if "_store_in_cache(" in ln and "await" in ln)
-    assert line.startswith(" " * 12), line
+    lines = source.splitlines()
+    calls = [index for index, line in enumerate(lines) if "await _save_answer(" in line]
+    assert calls
+    for index in calls:
+        assert lines[index - 1].strip() == "if persist:"
+    saver = inspect.getsource(service._save_answer)
+    assert saver.index("_persist(connection, result)") < saver.index("_store_in_cache(")
 
 
 def test_both_evaluations_measure_the_pipeline_rather_than_the_cache() -> None:
