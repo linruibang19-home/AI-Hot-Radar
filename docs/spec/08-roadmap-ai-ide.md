@@ -950,6 +950,14 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 为主，等待状态随流事件更新，技术明细按需展开。保留日期选择、停止及断流重试。
 见[回放与计时记录](../status/evidence/rag-deepseek-reading-20261209.md)。
 
+### TASK-M4-021｜区分 DeepSeek 现行费率与历史报价
+
+**依据**：AHR-RAG-400 §9–§10、§14，[ADR-0053](../adr/0053-require-current-deepseek-tariff-evidence.md)。
+**验收**：用同一生产问题离线回放官方价目与缺价目两种证据条件，并混入旧版报价。
+有官方价目时核对模型、时段、币种、计价类别和原文引用；缺价目时保留有引用的模型信息，
+明确无法确认现价。历史报价查询沿用原流程。
+见[离线对照记录](../status/evidence/rag-deepseek-current-price-20261209.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：
