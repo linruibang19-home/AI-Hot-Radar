@@ -22,7 +22,7 @@ def test_total_ms_is_stamped_after_the_support_stage() -> None:
     """The ordering *is* the correctness condition here."""
     source = inspect.getsource(service.answer_question)
     support_at = source.index('metrics["stages_ms"]["support"]')
-    total_at = source.index('metrics["total_ms"]')
+    total_at = source.index('\n        metrics["total_ms"]')
 
     assert support_at < total_at, "total_ms must be measured after support scoring"
 
@@ -31,7 +31,10 @@ def test_total_ms_is_not_also_set_earlier() -> None:
     """Two assignments would make the later one silently depend on the order of
     the dictionary update, which is how the first version drifted."""
     source = inspect.getsource(service.answer_question)
-    assert source.count('"total_ms"') == 1
+    brief, primary = source.split("\n        hits, retrieval_plan, metrics = await retrieve(")
+    assert primary.count('"total_ms"') == 1
+    assert brief.count('"total_ms"') == 1
+    assert brief.index("await _answer_model_brief(") < brief.index('"total_ms"')
 
 
 def test_the_stage_share_is_a_per_request_median() -> None:

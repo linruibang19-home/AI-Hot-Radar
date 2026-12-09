@@ -49,6 +49,8 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | 引用原价进行精确 token 单位换算 | [0048](0048-cite-exact-token-price-conversions.md) |
 | DeepSeek 现行费率需要对应官方价目 | [0053](0053-require-current-deepseek-tariff-evidence.md) |
 
+| 多厂商模型发布和能力证据分开检索 | [0054](0054-separate-model-releases-and-capability-evidence.md) |
+
 ## 维护规则
 
 1. 数据库/队列/搜索引擎、服务边界、认证、RAG 检索策略、核心实体或破坏性 API 改动，先写 ADR 再改代码。

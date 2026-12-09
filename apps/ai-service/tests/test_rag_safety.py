@@ -38,7 +38,7 @@ def test_credential_gate_runs_before_persistence_and_clears_all_public_fields() 
     source = inspect.getsource(service.answer_question)
     gate = source.index("credential_kinds = credential_labels")
     result = source.index("result = Answer(", gate)
-    persist = source.index("_persist(connection, result)", result)
+    persist = source.index("await _save_answer(", result)
     assert gate < result < persist
     assert 'limitations = ["候选答案包含疑似访问凭据，已阻止发布。"]' in source
     assert "considered=[] if credential_blocked" in source
