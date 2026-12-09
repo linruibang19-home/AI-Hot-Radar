@@ -80,6 +80,7 @@ async def test_current_rates_keep_only_supported_model_and_price_claims(
         (f"{MODEL_LINE}，二者均采用峰谷分时定价", [MODELS]),
         (UPDATE_LINE, [UPDATE]),
         (OLD_QUOTE, [HISTORICAL]),
+        ("V4 Flash 每百万输入 token 0.14、输出 0.28", [HISTORICAL]),
     ]
     if currency:
         drafts.extend((line, [PRICING]) for line in expected_rates)
@@ -169,6 +170,7 @@ async def test_current_tariff_uses_fresh_corpus_and_separate_exact_cache(
     [
         (QUESTION, True),
         ("DeepSeek 搜索 API 的价格？", False),
+        ("DeepSeek 2026 年 8 月的价格是多少？", False),
         ("DeepSeek 目前的报价和旧版有何差异？", True),
         ("OpenAI 最新模型和价格呢？", False),
     ],

@@ -21,7 +21,9 @@ _MONEY = re.compile(
     re.I,
 )
 _HISTORICAL = re.compile(
-    r"历史|当时|曾经|以前|旧版|发布时|首发|\bhistorical\b|\bat launch\b|\bused to\b", re.I
+    r"历史|当时|曾经|以前|旧版|发布时|首发|\bhistorical\b|\bat launch\b|\bused to\b"
+    r"|\b20\d\d(?:[-/]\d{1,2}(?:[-/]\d{1,2})?|\s*年\s*\d{1,2}\s*月)",
+    re.I,
 )
 _PRESENT = re.compile(r"最新|目前|现在|现行|当前|\b(?:current|latest|today)\b", re.I)
 _PERIOD = re.compile(
@@ -31,6 +33,11 @@ _PERIOD = re.compile(
 _MODEL = re.compile(r"(?<![a-z\d-])deepseek-[a-z\d][a-z\d.-]*[a-z\d](?![a-z\d-])", re.I)
 _MILLION_TOKENS = re.compile(
     r"(?:\b1\s*m\b|\bmillion\b|百万)\s*(?:input\s+|output\s+)?tokens?(?![a-z])", re.I
+)
+_IMPLICIT_RATE = re.compile(
+    r"(?:每\s*(?:百万|千|100\s*万|1\s*[mk])|\bper\s+(?:million|thousand|1\s*[mk]))"
+    r"\s*(?:(?:输入|输出|input|output)\s*)?tokens?(?![a-z])[^。！？\n]{0,60}?\d+\.\d+",
+    re.I,
 )
 _PRICING_PATHS = {"/quick_start/pricing", "/zh-cn/quick_start/pricing"}
 PRICE_GAP = "本站证据中缺少可核验的 DeepSeek 官方现行模型价目，无法确认当前 API token 费率。"
@@ -71,7 +78,12 @@ def strip_incidental_price_tail(markdown: str) -> str:
 
 
 def price_claim(text: str) -> bool:
-    return bool(_PRICE.search(text) or _MONEY.search(text) or re.search(r"[€£]", text))
+    return bool(
+        _PRICE.search(text)
+        or _MONEY.search(text)
+        or _IMPLICIT_RATE.search(text)
+        or re.search(r"[€£]", text)
+    )
 
 
 def contains_price_amount(text: str) -> bool:
