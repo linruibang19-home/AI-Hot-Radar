@@ -51,6 +51,8 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 
 | 多厂商模型发布和能力证据分开检索 | [0054](0054-separate-model-releases-and-capability-evidence.md) |
 
+| 在截断前保留官方模型公告 | [0055](0055-reserve-official-model-announcements.md) |
+
 ## 维护规则
 
 1. 数据库/队列/搜索引擎、服务边界、认证、RAG 检索策略、核心实体或破坏性 API 改动，先写 ADR 再改代码。

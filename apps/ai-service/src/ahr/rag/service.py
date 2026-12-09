@@ -79,19 +79,22 @@ from ahr.rag.current_pricing import (
 )
 from ahr.rag.dated_notices import notice_question, resolve_notice
 from ahr.rag.dimensions import Candidate, apply_dimensions
-from ahr.rag.embeddings import EmbeddingClient, EmbeddingUnavailableError
+from ahr.rag.embeddings import EmbeddingClient
 from ahr.rag.folding import fold_by_story, load_chunk_facts, main_source_first
 from ahr.rag.fusion import apply_boosts, reciprocal_rank_fusion
 from ahr.rag.incremental import AnswerStream, JsonStringExtractor
 from ahr.rag.meta import answer_meta, looks_like_meta
 from ahr.rag.model_brief import (
     BRIEF_SYSTEM_PROMPT,
+    CAPABILITY_SYSTEM_PROMPT,
     COMPOSITE_BRIEF_VERSION,
     brief_queries,
     load_publishers,
     prepare_evidence,
     render_brief,
-    select_passages,
+    select_named_capabilities,
+    select_release_passages,
+    verify_releases,
 )
 from ahr.rag.parent import expand as expand_parent
 from ahr.rag.planner import (
@@ -117,6 +120,7 @@ from ahr.rag.retrieval import (
     load_chunk_excerpts,
     load_chunk_texts,
     load_item_metadata,
+    named_capability_search,
     resolve_query_entities,
     sparse_search,
     temporal_search,
@@ -332,7 +336,7 @@ async def retrieve(
     corpus_cutoff: datetime | None = None,
     frozen_plan: RetrievalPlan | None = None,
     temporal_content_type: str | None = None,
-    use_temporal: bool = True,
+    temporal_official_only: bool = False,
 ) -> tuple[list[ChunkHit], RetrievalPlan, dict[str, Any]]:
     """The B4 pipeline, returning hits, the frozen plan, and what happened.
 
@@ -419,13 +423,14 @@ async def retrieve(
     await mark("sparse", step, found=len(sparse), aliases=len(aliases))
 
     channels: dict[str, list[ChunkHit]] = {"dense": dense, "sparse": sparse}
-    if use_temporal and temporal_window is not None:
+    if temporal_window is not None:
         step = time.monotonic()
         temporal = temporal_search(
             connection,
             window=temporal_window,
             limit=TEMPORAL_SQL_TOP_K,
             content_type=temporal_content_type,
+            official_only=temporal_official_only,
             entity_ids=query_family_entities,
         )
         temporal_channel = "entity_temporal" if query_family_entities else "temporal"
@@ -1867,73 +1872,31 @@ async def _answer_model_brief(
         asked_at=plan.asked_at,
         frozen_plan=plan,
         temporal_content_type="model_release",
+        temporal_official_only=True,
         corpus_cutoff=corpus_cutoff,
         on_stage=report,
         trace=trace,
     )
     started = time.monotonic()
-    capability_trace = RetrievalTrace()
-    capability_hits: list[ChunkHit] = []
-    capability_channels: dict[str, int] = {}
-    capability_degraded: list[str] = []
-    if release_hits:
-        try:
-            capability_hits, _, capability_metrics = await retrieve(
-                connection,
-                queries[1],
-                embedder=embedder,
-                reranker=reranker,
-                asked_at=plan.asked_at,
-                frozen_plan=plan,
-                use_temporal=False,
-                corpus_cutoff=corpus_cutoff,
-                trace=capability_trace,
-            )
-            capability_channels = capability_metrics["channels"]
-            capability_degraded = capability_metrics["degraded"]
-        except EmbeddingUnavailableError:
-            capability_degraded = ["embed"]
-            logger.warning("model brief capability embedding unavailable")
-    capability_ms = int((time.monotonic() - started) * 1000)
-    metrics["stages_ms"]["capability_retrieval"] = capability_ms
-    metrics["retrieval_ms"] += capability_ms
-    for chunk_id, candidate in capability_trace.candidates.items():
-        trace.candidates.setdefault(chunk_id, candidate)
-
-    started = time.monotonic()
-    publishers = load_publishers(
-        connection, sorted({hit.content_item_id for hit in [*release_hits, *capability_hits]})
+    publishers = load_publishers(connection, sorted({hit.content_item_id for hit in release_hits}))
+    release_ids = select_release_passages(release_hits, publishers)
+    release_evidence = prepare_evidence(
+        load_evidence(connection, release_ids, limit=len(release_ids)), [], window
     )
-    release_ids = select_passages(release_hits, publishers, release=True)
-    capability_ids = select_passages(capability_hits, publishers, release=False)
-    evidence = prepare_evidence(
-        load_evidence(connection, release_ids, limit=len(release_ids)),
-        load_evidence(connection, capability_ids, limit=len(capability_ids)),
-        window,
+    evidence = release_evidence
+    metrics["stages_ms"]["select"] = int((time.monotonic() - started) * 1000)
+    await report(
+        "select", {"ms": metrics["stages_ms"]["select"], "evidence": len(evidence.passages)}
     )
-    trace.record_outcomes({item.chunk_id: EVIDENCE_UNCITED for item in evidence.passages})
-    metrics["model_brief"] = {
+    branch: dict[str, dict[str, Any]] = {
         "release": {
             "query": queries[0],
             "channels": metrics["channels"],
             "evidence": len(evidence.releases),
         },
-        "capability": {
-            "query": queries[1],
-            "channels": capability_channels,
-            "degraded": capability_degraded,
-            "evidence": len(evidence.capabilities),
-        },
+        "capability": {"models": [], "evidence": 0},
     }
-    metrics["evidence"] = len(evidence.passages)
-    metrics["selection"] = {
-        "distinct_sources": len({item.source_name for item in evidence.passages}),
-    }
-    metrics["stages_ms"]["select"] = int((time.monotonic() - started) * 1000)
-    await report(
-        "select", {"ms": metrics["stages_ms"]["select"], "evidence": len(evidence.passages)}
-    )
-
+    metrics["model_brief"] = branch
     result = Answer(
         question=plan.question,
         answer_markdown="",
@@ -1961,7 +1924,69 @@ async def _answer_model_brief(
         result.refusal_reason = "生成服务不可用"
         metrics["refusal_cause"] = "generation_unavailable"
         return result
-    metrics["stages_ms"]["generate"] = int((time.monotonic() - started) * 1000)
+
+    generation_ms = int((time.monotonic() - started) * 1000)
+    releases = verify_releases(raw, evidence, publishers, window)
+    branch["release"]["verified"] = len(releases)
+    capability_raw = ""
+    if releases:
+        models = list(dict.fromkeys(item.model for item in releases))
+        capability_window = (window.start, window.end)
+        if corpus_cutoff is not None:
+            capability_window = bound_to_cutoff(capability_window, corpus_cutoff)
+        started = time.monotonic()
+        by_model = named_capability_search(connection, models=models, window=capability_window)
+        ids = list(dict.fromkeys(chunk for matches in by_model.values() for chunk in matches))
+        candidates = load_evidence(connection, ids, limit=len(ids))
+        publishers.update(
+            load_publishers(
+                connection,
+                sorted(
+                    {
+                        item.content_item_id
+                        for item in candidates
+                        if item.content_item_id not in publishers
+                    }
+                ),
+            )
+        )
+        selected = select_named_capabilities(by_model, candidates, releases, publishers)
+        evidence = prepare_evidence(release_evidence.passages, selected, window)
+        elapsed = int((time.monotonic() - started) * 1000)
+        metrics["retrieval_ms"] += elapsed
+        metrics["stages_ms"]["capability_retrieval"] = elapsed
+        branch["capability"] = {
+            "models": models,
+            "unique_candidates": len(ids),
+            "evidence": len(evidence.capabilities),
+        }
+        trace.record_final([item for item in candidates if item.chunk_id not in trace.candidates])
+        if evidence.capabilities:
+            started = time.monotonic()
+            try:
+                with standby_for(standby):
+                    capability_raw, capability_usage = await llm.summarize(
+                        system_prompt=CAPABILITY_SYSTEM_PROMPT,
+                        user_prompt=(
+                            "已核实型号："
+                            + json.dumps(models, ensure_ascii=False)
+                            + "\n"
+                            + evidence.prompt(queries[1], plan, capabilities_only=True)
+                        ),
+                        json_mode=True,
+                    )
+                usage.merge(capability_usage)
+            except LlmUnavailableError:
+                branch["capability"]["degraded"] = ["generation"]
+                logger.warning("model brief capability extraction unavailable")
+            generation_ms += int((time.monotonic() - started) * 1000)
+
+    trace.record_outcomes({item.chunk_id: EVIDENCE_UNCITED for item in evidence.passages})
+    metrics["evidence"] = len(evidence.passages)
+    metrics["selection"] = {
+        "distinct_sources": len({item.source_name for item in evidence.passages}),
+    }
+    metrics["stages_ms"]["generate"] = generation_ms
     metrics.update(
         prompt_version=COMPOSITE_BRIEF_VERSION,
         prompt_tokens=usage.prompt_tokens,
@@ -1978,9 +2003,7 @@ async def _answer_model_brief(
         prompt_version=COMPOSITE_BRIEF_VERSION,
     )
 
-    # The brief renderer checks the date, exact source text, model identity and evidence lane
-    # before a claim can be emitted. Speculative or partially validated drafts are never streamed.
-    markdown, claims, limitations = render_brief(raw, evidence, publishers, window)
+    markdown, claims, limitations = render_brief(releases, capability_raw, evidence, publishers)
     text, citations, _, limitations = bind_citations(
         markdown, claims, evidence.passages, limitations
     )

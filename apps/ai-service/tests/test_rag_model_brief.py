@@ -11,10 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
-from ahr.processing.llm import TokenUsage
+from ahr.processing.llm import LlmUnavailableError, TokenUsage
 from ahr.rag import service
 from ahr.rag.answer import Answer
-from ahr.rag.embeddings import EmbeddingUnavailableError
 from ahr.rag.folding import ChunkFacts
 from ahr.rag.model_brief import brief_queries
 from ahr.rag.retrieval import ChunkHit
@@ -57,7 +56,8 @@ PAGES = {
     ),
     "gemini": Page(
         "Google",
-        day(18),
+        datetime(2025, 11, 18, 17, tzinfo=UTC),
+        "November 18, 2025\n"
         "We’re beginning the Gemini 3 era by releasing Gemini 3 Pro in preview "
         "and making it available today across a suite of Google products "
         "so you can use it in your daily life to learn, build and plan anything.",
@@ -119,6 +119,12 @@ PAGES = {
         "We will release Model D 2 on 2025-11-24.",
         "https://example.test/teaser",
     ),
+    "hosting": Page(
+        "Cloud Host",
+        day(23),
+        "GLM-5.4 is available today on Mistral Cloud.",
+        "https://example.test/cloud-marketplace",
+    ),
     "update": Page(
         "Vendor E",
         day(23),
@@ -134,6 +140,7 @@ RELEASES = {
     "next_day": "Model C 2",
     "teaser": "Model D 2",
     "update": "Model E 2",
+    "hosting": "GLM-5.4",
 }
 
 
@@ -143,6 +150,7 @@ async def replay(
     baseline: bool = False,
     excluded: tuple[str, ...] = (),
     capability_unavailable: bool = False,
+    omit_assessments: bool = False,
 ) -> tuple[Answer, list[str], AsyncMock]:
     connection = MagicMock()
     connection.__enter__.return_value = connection
@@ -183,17 +191,14 @@ async def replay(
         ]
 
     def ranked(query: str) -> list[str]:
-        if "独立实测" in query:
-            return ["repost", "other_variant", "vendor", "lab"]
         if "官方模型发布公告" in query:
-            return [*RELEASES, "repost"]
+            # The mixed channels miss every official release in this replay.
+            return ["repost", "other_variant", "lab"]
         # Single mixed query loses the assessment passages from its bounded recall.
         return ["repost", "recap", "opus", "gemini"]
 
     async def embed(inputs: list[str]) -> list[list[float]]:
         queries.extend(inputs)
-        if capability_unavailable and "独立实测" in inputs[0]:
-            raise EmbeddingUnavailableError("offline capability branch unavailable")
         return [[1.0]]
 
     async def summarize(*, user_prompt: str, **_kwargs) -> tuple[str, TokenUsage]:
@@ -214,25 +219,36 @@ async def replay(
             ), TokenUsage()
 
         def quote(key: str) -> dict[str, str]:
-            return {"evidence": labels[key], "quote": PAGES[key].text}
+            return {"evidence": labels[key], "quote": PAGES[key].text.splitlines()[-1]}
 
-        draft = []
-        for key, model in RELEASES.items():
-            if key not in labels:
-                continue
-            # Deliberately offer every nearby assessment and let publication
-            # validate the source, attribution and exact variant.
-            candidates = (
-                ("repost", "other_variant", "vendor", "lab") if key == "gemini" else ("lab",)
-            )
-            draft.append(
+        if "已核实型号：" in user_prompt:
+            if capability_unavailable:
+                raise LlmUnavailableError("offline capability extraction unavailable")
+            if omit_assessments:
+                return '{"assessments":[]}', TokenUsage()
+            return json.dumps(
                 {
-                    "model": model,
-                    "release": quote(key),
-                    "capabilities": [quote(source) for source in candidates if source in labels],
+                    "assessments": [
+                        {"model": model, **quote(key)}
+                        for model, keys in (
+                            (GEMINI, ("repost", "other_variant", "vendor", "lab")),
+                            (OPUS, ("lab",)),
+                        )
+                        for key in keys
+                        if key in labels
+                    ]
                 }
-            )
-        return json.dumps({"releases": draft}), TokenUsage()
+            ), TokenUsage()
+
+        return json.dumps(
+            {
+                "releases": [
+                    {"model": model, "release": quote(key)}
+                    for key, model in RELEASES.items()
+                    if key in labels
+                ]
+            }
+        ), TokenUsage()
 
     cursor.execute.side_effect = execute
     monkeypatch.setattr(service.psycopg, "connect", Mock(return_value=connection))
@@ -281,14 +297,27 @@ async def replay(
         service,
         "temporal_search",
         Mock(
-            side_effect=lambda _, *, window, content_type, **_kw: hits(
+            side_effect=lambda _, *, window, content_type, official_only, **_kw: hits(
                 [
                     key
                     for key, page in PAGES.items()
                     if page.content_type == (content_type or "model_release")
+                    and (not official_only or page.group == "official" and page.has_published_at)
                 ],
                 window,
             ),
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "named_capability_search",
+        Mock(
+            side_effect=lambda _, *, models, window: {
+                model: (
+                    ["repost", "other_variant", "vendor", "lab"] if model == GEMINI else ["lab"]
+                )
+                for model in models
+            },
         ),
     )
     for name in (
@@ -323,8 +352,10 @@ async def test_same_question_separates_release_and_capability_recall(
 
     assert old_queries == [QUESTION]
     assert baseline.citations and "lab" not in {c.chunk_id for c in baseline.citations}
-    assert len(queries) == 2 and "官方模型发布公告" in queries[0] and "独立实测" in queries[1]
-    generator.assert_awaited_once()
+    assert len(queries) == 1 and "官方模型发布公告" in queries[0]
+    assert generator.await_count == 2
+    assert service.temporal_search.call_args.kwargs["official_only"] is True
+    assert set(service.named_capability_search.call_args.kwargs["models"]) == {OPUS, GEMINI}
     assert service.temporal_search.call_args.kwargs["content_type"] == "model_release"
     assert service.temporal_search.call_count == 1
     assert not answer.refused
@@ -340,6 +371,8 @@ async def test_same_question_separates_release_and_capability_recall(
     assert f"**{GEMINI}** · 发布于 2025-11-18" in markdown
     assert "厂商自报" in markdown and "独立评测" in markdown
     assert "18" in markdown and "29" not in markdown
+    assert "GLM-5.4" not in markdown
+    assert f"**{GEMINI}** · 发布于 2025-11-19" not in markdown
     assert "缺少该型号的直接能力证据" in markdown
     assert f"{OPUS} 缺少独立评测原文。" in answer.limitations
     assert any("同口径" in note for note in answer.limitations)
@@ -382,7 +415,27 @@ async def test_missing_or_unavailable_capability_keeps_verified_release(
     assert not answer.refused
     assert {c.chunk_id for c in answer.citations} == {"opus", "gemini"}
     assert answer.answer_markdown.count("缺少该型号的直接能力证据") == 2
-    assert answer.metrics["model_brief"]["capability"]["degraded"] == ["embed"]
+    assert answer.metrics["model_brief"]["capability"]["degraded"] == ["generation"]
+
+
+async def test_official_sentence_is_retained_when_assessment_draft_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    monkeypatch.setitem(
+        PAGES,
+        "vendor",
+        replace(
+            PAGES["vendor"],
+            text="- Gemini 3 Pro achieves 80% accuracy on our benchmark.",
+        ),
+    )
+    answer, _, _ = await replay(monkeypatch, omit_assessments=True)
+    assert not answer.refused
+    assert "厂商自报 · Gemini 3 Pro achieves 80%" in answer.answer_markdown
+    assert "独立评测 ·" not in answer.answer_markdown
+    assert any(c.canonical_url == PAGES["vendor"].url for c in answer.citations)
 
 
 async def test_without_valid_release_refuses_even_with_benchmarks(
@@ -391,6 +444,7 @@ async def test_without_valid_release_refuses_even_with_benchmarks(
     answer, _, _ = await replay(monkeypatch, excluded=("opus", "gemini"))
     assert answer.refused and answer.citations == []
     assert "模型发布" in (answer.refusal_reason or "")
+    service.named_capability_search.assert_not_called()
 
 
 @pytest.mark.parametrize(
