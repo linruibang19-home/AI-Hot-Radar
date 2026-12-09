@@ -72,6 +72,7 @@ from ahr.rag.current_pricing import (
     PRICE_GAP,
     contains_price_amount,
     current_deepseek_pricing,
+    official_tariff,
     reject_current_price_citations,
     strip_incidental_price_tail,
 )
@@ -1205,6 +1206,9 @@ async def answer_question(
         siblings: dict[str, Siblings] = {}
         original_chunks = {item.chunk_id: item.text for item in evidence}
         for item in evidence:
+            # The tariff and version passage have different facts and citation labels.
+            if current_pricing and official_tariff(item):
+                continue
             parent = expand_parent(connection, item.chunk_id) if selected_notice is None else None
             if parent is None:
                 continue

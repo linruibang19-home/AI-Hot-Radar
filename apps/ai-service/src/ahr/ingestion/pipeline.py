@@ -297,13 +297,15 @@ async def ingest_source(
                 )
             else:
                 body = item.body_markdown or ""
+                page = batch.fetched_page
+                extractor = "html_table" if page is not None else "api_body"
                 document = ExtractedDocument(
                     body_text=body,
                     title=item.title_hint,
                     canonical_url=item.candidate_url,
                     published_at=item.published_at_hint,
                     source_id=source.id,
-                    extractor="api_body",
+                    extractor=extractor,
                 )
                 gate = evaluate(document, is_release=True)
                 persist_document(
@@ -314,8 +316,13 @@ async def ingest_source(
                     body_markdown=body,
                     gate=gate,
                     run_id=run_id,
+                    raw_body=page.body if page is not None else None,
+                    requested_url=page.url if page is not None else None,
+                    final_url=page.final_url if page is not None else None,
+                    response_headers=page.headers if page is not None else None,
+                    raw_content_type=page.headers.get("content-type") if page is not None else None,
                     http_status=batch.http_status,
-                    extractor="api_body",
+                    extractor=extractor,
                     stats=stats,
                 )
             # Commit per document so one bad page cannot roll back a whole run.

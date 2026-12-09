@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ahr.ingestion.http import FetchResult
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,7 @@ class DiscoveryBatch:
     # An empty batch is normal (arXiv publishes nothing at weekends), so it must
     # be distinguishable from a failure.
     empty_reason: str | None = None
+    fetched_page: FetchResult | None = None
 
     @classmethod
     def unchanged(cls, cursor: SourceCursor | None = None) -> DiscoveryBatch:

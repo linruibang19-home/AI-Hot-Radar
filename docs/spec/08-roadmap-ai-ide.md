@@ -958,6 +958,14 @@ Codex CLI 的列表响应 20 条约 6.7 MB，独立入口避免下载高频预�
 明确无法确认现价。历史报价查询沿用原流程。
 见[离线对照记录](../status/evidence/rag-deepseek-current-price-20261209.md)。
 
+### TASK-M4-022｜离线回放 DeepSeek 中英文官方价目入库
+
+**依据**：AHR-SOURCE-900 §5、AHR-INGEST-1000、AHR-RAG-400 §9–§10、[ADR-0053](../adr/0053-require-current-deepseek-tariff-evidence.md)。
+**验收**：隔离回放中英文官方 HTML，核对全文门禁、原始 HTML 校验和、重复抓取与清空游标重放的幂等性。
+模型及版本、峰谷时段、币种和三类计价字段须保留在可引用分块中。用同一问句混入同类历史价格，
+分别核对美元和人民币报价及原文链接。
+见[隔离回放记录](../status/evidence/deepseek-tariff-ingestion-replay-20261209.md)。
+
 ## 4. AI IDE 统一提示词
 
 将以下提示词与本目录一并交给任一 AI IDE：

@@ -5,12 +5,12 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from decimal import Decimal
-from urllib.parse import urlsplit
 
 from ahr.rag.anchor import Siblings
-from ahr.rag.answer import Citation
+from ahr.rag.answer import Citation, Evidence
 from ahr.rag.price_units import PriceRate, explicit_usd_rate, supported_price_roles
 from ahr.rag.sentence_support import cited_sentences
+from ahr.source_urls import deepseek_tariff_locale
 
 _PRICE = re.compile(
     r"价格|价目|单价|定价|报价|费率|计费|降价|涨价|\bpric(?:e[ds]?|ing)\b|\btariffs?\b", re.I
@@ -39,12 +39,13 @@ _IMPLICIT_RATE = re.compile(
     r"\s*(?:(?:输入|输出|input|output)\s*)?tokens?(?![a-z])[^。！？\n]{0,60}?\d+\.\d+",
     re.I,
 )
-_PRICING_PATHS = {"/quick_start/pricing", "/zh-cn/quick_start/pricing"}
 PRICE_GAP = "本站证据中缺少可核验的 DeepSeek 官方现行模型价目，无法确认当前 API token 费率。"
 CURRENT_PRICING_PROMPT = (
-    "这个问题询问 DeepSeek 模型的现行 API 费率。先独立列出有证据的模型及版本，每句紧跟引用。"
-    "如有官方模型价目，每一行写明 API 模型名、峰谷时段、每百万 token 的币种与计价类别，"
-    "并引用该行原文。旧版报价、新闻转述、相对降幅、单项任务费用和 Search/Fetch 按次计费"
+    "这个问题询问 DeepSeek 模型的现行 API 费率。"
+    "先用独立句子写有证据的 API 模型名及对应模型版本，每句紧跟版本段落引用。"
+    "如有官方模型价目，每款模型分别给出高峰、低谷两行，每行写明 API 模型名、币种、"
+    "每百万 token 的缓存命中输入、缓存未命中输入和输出三项。报价引用价目段落，"
+    "模型版本引用版本段落。旧版报价、新闻转述、相对降幅、单项任务费用和 Search/Fetch 按次计费"
     "不能回答模型现价。缺价目时保留有引用的模型信息，在 limitations 说无法确认现价。"
 )
 
@@ -156,16 +157,9 @@ def _table_rows(text: str) -> Iterable[tuple[PriceKey, PriceRate]]:
                 )
 
 
-def _official_tariff(citation: Citation) -> bool:
-    try:
-        url = urlsplit(citation.canonical_url)
-    except ValueError:
-        return False
-    return (
-        citation.source_tier == "primary"
-        and url.scheme == "https"
-        and url.netloc == "api-docs.deepseek.com"
-        and url.path.rstrip("/") in _PRICING_PATHS
+def official_tariff(citation: Citation | Evidence) -> bool:
+    return citation.source_tier == "primary" and bool(
+        deepseek_tariff_locale(citation.canonical_url)
     )
 
 
@@ -180,7 +174,7 @@ def reject_current_price_citations(
     """Price claims need matching model, period, currency, unit and role."""
     tariffs = {}
     for citation in citations:
-        if not _official_tariff(citation):
+        if not official_tariff(citation):
             continue
         hit = citation.chunk_id
         anchor = anchors.get(hit, hit)
