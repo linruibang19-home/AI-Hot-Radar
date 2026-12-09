@@ -39,6 +39,12 @@ passages:
       On August 21 DeepSeek released the experimental multimodal model
       under the name deepseek-v4-flash-vision-exp.
       This release notice describes what was available on that date.
+  historical-price:
+    title: DeepSeek V4 Flash低价风暴席卷硅谷，海外平台争相补贴
+    publisher: 量子位
+    source_tier: secondary
+    url: https://www.qbitai.com/2026/08/465814.html
+    text: 缓存未命中时，每百万输入token只要$0.14，输出token $0.28。
 cases:
-  with-pricing: [current-models, current-pricing, october-update, old-vision]
-  without-pricing: [current-models, october-update, old-vision]
+  with-pricing: [current-models, current-pricing, october-update, old-vision, historical-price]
+  without-pricing: [current-models, october-update, old-vision, historical-price]

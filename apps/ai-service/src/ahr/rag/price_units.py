@@ -21,8 +21,10 @@ _SCALES = {
     "1": 1,
 }
 _SCALE = "|".join(r"100\s*万" if word == "100万" else re.escape(word) for word in _SCALES)
-_CACHED_INPUT = r"cached\s+input|cache\s+reads?|缓存输入|缓存读取"
-_INPUT = r"(?:(?:standard|uncached)\s+)?input|(?:普通|非缓存)?输入"
+_CACHED_INPUT = (
+    r"cached\s+input|cache[- ]hit\s+input|cache\s+reads?|缓存命中(?:的)?输入|缓存输入|缓存读取"
+)
+_INPUT = r"(?:(?:standard|uncached|cache[- ]miss)\s+)?input|(?:普通|非缓存|缓存未命中(?:的)?)?输入"
 _OUTPUT = r"output|输出"
 _ROLE = rf"(?P<cached_input>{_CACHED_INPUT})|(?P<input>{_INPUT})|(?P<output>{_OUTPUT})"
 _ROLE_LABEL = re.compile(_ROLE, re.IGNORECASE)

@@ -58,7 +58,8 @@ async def replay(
             cursor.fetchall.return_value = [(key, row["text"]) for key, row in rows]
         elif "s.repository" in sql:
             cursor.fetchall.return_value = [
-                (key, key, None, row["url"], "primary", None, row["url"]) for key, row in rows
+                (key, key, None, row["url"], row.get("source_tier", "primary"), None, row["url"])
+                for key, row in rows
             ]
         else:
             assert "ch.body_text" in sql
@@ -69,7 +70,7 @@ async def replay(
                     row["text"],
                     row["title"],
                     row["title"],
-                    "primary",
+                    row.get("source_tier", "primary"),
                     row.get("published_at"),
                     row["url"],
                     None,
@@ -90,7 +91,15 @@ async def replay(
         AsyncMock(return_value=(None, service._CacheState(key="frozen", fingerprint=SUITE["id"]))),
     )
     hits = [
-        ChunkHit(key, key, 1.0, passages[key]["title"], "Official documentation", key, "primary")
+        ChunkHit(
+            key,
+            key,
+            1.0,
+            passages[key]["title"],
+            "Frozen evidence",
+            key,
+            passages[key].get("source_tier", "primary"),
+        )
         for key in passage_ids
     ]
     monkeypatch.setattr(

@@ -67,6 +67,14 @@ from ahr.rag.cache import (
 from ahr.rag.cache import client as cache_client
 from ahr.rag.citation_checks import check_citation_targets
 from ahr.rag.conversation import Turn, remember, resolve_entity_followup, rewrite, turns_for
+from ahr.rag.current_pricing import (
+    CURRENT_PRICING_PROMPT,
+    PRICE_GAP,
+    contains_price_amount,
+    current_deepseek_pricing,
+    reject_current_price_citations,
+    strip_incidental_price_tail,
+)
 from ahr.rag.dated_notices import notice_question, resolve_notice
 from ahr.rag.dimensions import Candidate, apply_dimensions
 from ahr.rag.embeddings import EmbeddingClient
@@ -827,7 +835,10 @@ async def _from_cache(
         time_question=time_question,
         strict_inherited_window=followup_entity_id is not None,
     )
-    corpus = corpus_fingerprint(connection, freshness_required=plan.freshness_required)
+    current_pricing = current_deepseek_pricing(question)
+    corpus = corpus_fingerprint(
+        connection, freshness_required=plan.freshness_required or current_pricing
+    )
     window = plan.time_range
     scope = (
         f"{window.start.isoformat()}/{window.end.isoformat()}/{plan.freshness_required}"
@@ -840,6 +851,8 @@ async def _from_cache(
     fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|{ANSWER_PIPELINE_VERSION}|time-v1:{scope}"
     if notice := notice_question(question, plan):
         fingerprint += f"|dated-notice:{notice.subject}:{notice.perspective}"
+    if current_pricing:
+        fingerprint += "|deepseek-current-price-v1"
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
     key = answer_key(
@@ -848,7 +861,9 @@ async def _from_cache(
         prompt_version=ANSWER_PROMPT_VERSION,
     )
     state = _CacheState(
-        key=key, fingerprint=fingerprint, allow_semantic=requested_release_version(question) is None
+        key=key,
+        fingerprint=fingerprint,
+        allow_semantic=not current_pricing and requested_release_version(question) is None,
     )
     client = cache_client()
 
@@ -1146,6 +1161,7 @@ async def answer_question(
         )
         metrics["cache"] = cache_state.as_metrics()
         step = time.monotonic()
+        current_pricing = current_deepseek_pricing(question)
         selected_notice = None
         notice = notice_question(question, retrieval_plan)
         if notice:
@@ -1220,6 +1236,8 @@ async def answer_question(
             else:
                 refusal = "检索为空"
                 limitations = ["检索没有返回任何内容"]
+            if current_pricing:
+                limitations.append(PRICE_GAP)
             result = Answer(
                 question=asked,
                 answer_markdown="",
@@ -1257,10 +1275,11 @@ async def answer_question(
                 with standby_for(standby):
                     raw, usage = await _generate(
                         llm,
-                        system_prompt=SYSTEM_PROMPT,
+                        system_prompt=SYSTEM_PROMPT
+                        + ("\n\n" + CURRENT_PRICING_PROMPT if current_pricing else ""),
                         user_prompt=build_user_prompt(question, evidence, retrieval_plan),
                         evidence=evidence,
-                        on_delta=on_delta,
+                        on_delta=None if current_pricing else on_delta,
                     )
         except LlmUnavailableError as exc:
             logger.warning("generation failed: %s", exc)
@@ -1375,6 +1394,13 @@ async def answer_question(
             evidence,
             limitations=[str(x) for x in (parsed.get("limitations") or [])],
         )
+        if current_pricing:
+            text = strip_incidental_price_tail(text)
+            limitations = [note for note in limitations if not contains_price_amount(note)]
+            sentences_by_chunk = sentences_by_citation(text, citations)
+            for citation in citations:
+                if supporting_text := sentences_by_chunk.get(citation.chunk_id):
+                    citation.claim_text = supporting_text[0]
 
         # §10 layer ③, and the first version of it that decides anything.
         #
@@ -1422,6 +1448,20 @@ async def answer_question(
         rejected = check_citation_targets(
             question, text, citations, original_chunks, siblings, anchors
         )
+        if current_pricing:
+            price_rejected, price_verified = reject_current_price_citations(
+                text, citations, original_chunks, siblings, anchors, rejected
+            )
+            for sentence, numbers in price_rejected.items():
+                rejected.setdefault(sentence, set()).update(numbers)
+            metrics["current_pricing"] = {
+                "verified": price_verified,
+                "rejected_sentences": len(price_rejected),
+            }
+            if price_rejected:
+                limitations.append("已排除缺少对应官方价目的报价。")
+            if not price_verified:
+                limitations.append(PRICE_GAP)
         rejected_numbers = set().union(*rejected.values())
         affected_chunks = {c.chunk_id for c in citations if c.number in rejected_numbers}
         if rejected:

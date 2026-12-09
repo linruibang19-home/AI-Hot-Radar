@@ -47,6 +47,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | 核对可直接验证的引用细节 | [0046](0046-check-verifiable-citation-details.md) |
 | 核对联合引用与显式计价单位 | [0047](0047-check-joint-citations-and-explicit-price-units.md) |
 | 引用原价进行精确 token 单位换算 | [0048](0048-cite-exact-token-price-conversions.md) |
+| DeepSeek 现行费率需要对应官方价目 | [0053](0053-require-current-deepseek-tariff-evidence.md) |
 
 ## 维护规则
 

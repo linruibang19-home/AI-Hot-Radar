@@ -180,6 +180,7 @@ def seed(
     chunks = {}
     for (key, passage), vector in zip(passages.items(), vectors, strict=True):
         url, title, body = (passage[name] for name in ("url", "title", "text"))
+        tier = passage.get("source_tier", "primary")
         source = f"frozen-{key}"
         item = uuid5(NAMESPACE_URL, f"fixture:{key}:item")
         revision = uuid5(NAMESPACE_URL, f"fixture:{key}:revision")
@@ -189,15 +190,15 @@ def seed(
             """INSERT INTO source
                (id, name, organization, source_group, region, source_tier, priority, profile,
                 discovery_url, content_access, verification, config_version)
-               VALUES (%s, %s, 'Frozen evaluation', 'documentation', 'global', 'primary',
+               VALUES (%s, %s, 'Frozen evaluation', 'documentation', 'global', %s,
                        'P1', 'docs_changelog', %s, 'official', 'verified', 'frozen-eval')""",
-            (source, passage.get("publisher", title), url),
+            (source, passage.get("publisher", title), tier, url),
         )
         connection.execute(
             """INSERT INTO content_item
                (id, source_id, canonical_url, canonical_url_hash, item_type, language, title,
                 published_at, observed_at, current_revision_id, workflow_state, source_tier)
-               VALUES (%s, %s, %s, %s, 'article', 'en', %s, %s, %s, %s, 'PUBLISHED', 'primary')""",
+               VALUES (%s, %s, %s, %s, 'article', 'en', %s, %s, %s, %s, 'PUBLISHED', %s)""",
             (
                 item,
                 source,
@@ -207,6 +208,7 @@ def seed(
                 passage.get("published_at"),
                 passage.get("observed_at", asked_at - timedelta(seconds=1)),
                 revision,
+                tier,
             ),
         )
         connection.execute(
