@@ -14,6 +14,21 @@ test.beforeAll(async () => {
     logLevel: "error",
     resolve: { alias: { "@": resolve(__dirname, "../../src") } },
     oxc: { jsx: { runtime: "automatic" } },
+    plugins: [{
+      name: "offline-next-navigation",
+      enforce: "pre",
+      resolveId(id) {
+        if (id === "next/navigation" || id === "next/link") return "\0" + id;
+      },
+      load(id) {
+        if (id === "\0next/navigation") {
+          return 'export const usePathname = () => "/ask"; export const useRouter = () => ({ prefetch() {} });';
+        }
+        if (id === "\0next/link") {
+          return 'import { createElement } from "react"; export default (props) => createElement("a", props);';
+        }
+      },
+    }],
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env.DISPLAY_TIMEZONE": "undefined",
@@ -143,92 +158,147 @@ test("appends the final answer and keeps the conversation for follow-ups", async
   await expect(page.getByRole("status")).toHaveText("已提交，等待响应");
 });
 
-test("桌面长回答仅滚动阅读区，日期输入和历史都可直接操作", async ({ page }, info) => {
-  const viewport = { width: 1440, height: 900 };
-  await page.setViewportSize(viewport);
-  await page.evaluate(() => {
-    window.savedThreads = [{
-      conversationId: "saved-thread",
-      title: "官方发布说明和迁移指南",
-      turns: 2,
-      lastAskedAt: "2026-12-09",
-    }];
-    window.savedTurns["saved-thread"] = ["发布说明在哪？", "历史版本有哪些变化？"].map((question, index) => ({
-      question,
-      queryId: "saved-answer-" + index,
-      conversationId: "saved-thread",
-      answerMarkdown: "已保存的回答",
-      citations: [],
-      limitations: [],
-      askedAt: "2026-12-09",
-    }));
-  });
+for (const width of [1440, 1920]) {
+  test(`${width}px 桌面长回答、固定输入区和引用面板`, async ({ page }, info) => {
+    const viewport = { width, height: 900 };
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => {
+      window.savedThreads = [{
+        conversationId: "saved-thread",
+        title: "官方发布说明和迁移指南",
+        turns: 2,
+        lastAskedAt: "2026-12-09",
+      }];
+      window.savedTurns["saved-thread"] = ["发布说明在哪？", "历史版本有哪些变化？"].map((question, index) => ({
+        question,
+        queryId: "saved-answer-" + index,
+        conversationId: "saved-thread",
+        answerMarkdown: "已保存的回答",
+        citations: [],
+        limitations: [],
+        askedAt: "2026-12-09",
+      }));
+    });
 
-  const input = page.getByRole("textbox", { name: "问题" });
-  const submit = page.getByRole("button", { name: "提问", exact: true });
-  async function complete(question: string, index: number, fields: object) {
-    await input.fill(question);
-    await submit.click();
-    await page.evaluate(({ index, data }) => {
-      window.asks[index].stream.enqueue(Uint8Array.from(data));
-      window.asks[index].stream.close();
-    }, { index, data: answer(question, "workspace-" + index, { conversationId: "workspace", ...fields }) });
+    const input = page.getByRole("textbox", { name: "问题" });
+    const submit = page.getByRole("button", { name: "提问", exact: true });
+    async function complete(question: string, index: number, fields: object) {
+      await input.fill(question);
+      await submit.click();
+      await page.evaluate(({ index, data }) => {
+        window.asks[index].stream.enqueue(Uint8Array.from(data));
+        window.asks[index].stream.close();
+      }, { index, data: answer(question, "workspace-" + index, { conversationId: "workspace", ...fields }) });
+      await expect(page.locator(".chat-question")).toHaveText(question);
+      await expect(page.locator(".ask-body")).toBeVisible();
+    }
+    await complete("OpenAI Java SDK 的发布说明在哪里？", 0, {});
+    const question = "OpenAI Java SDK v4.119.0 更新了什么？";
+    const excerpt = "api: group Completions usage and costs by completion window. " +
+      "离线样本中的附加原文设为长段落，用于检验列表的短摘录和右侧面板的全文边界。".repeat(5) +
+      "长摘录末尾。";
+    await complete(question, 1, {
+      askedAt: "2026-12-09T04:30:00Z",
+      plan: { time_range: null },
+      answerMarkdown: [
+        "这轮先核对 v4.119.0，再区分版本说明、迁移指引和相邻版本的变更。官方 GitHub 发布页是这一轮的主要来源 [1]。",
+        "### 版本与来源",
+        "目标版本为 **v4.119.0**。可从引用直接查看所用段落，然后打开完整发布说明 [1]。",
+        "### 阅读时的核对顺序",
+        "- 先确认页面上的 tag 与提问相符。\n- 再阅读变更列表对应条目。\n- 需要升级时，检查项目锁定的版本与运行环境。",
+        "### 与历史版本对照",
+        ...Array.from({ length: 20 }, (_, index) => "逐项对照 " + (index + 1) + "。按发布标签比较对应的官方段落。"),
+      ].join("\n\n"),
+      citations: [{
+        number: 1, title: "OpenAI Java SDK v4.119.0", itemId: "release",
+        sourceName: "OpenAI GitHub Releases", sourceTier: "primary",
+        url: "https://github.com/openai/openai-java/releases/tag/v4.119.0",
+        publishedAt: "2026-12-05T08:00:00+08:00",
+        supportScore: 0.93,
+        claim: "按完成窗口分组统计用量和费用。",
+        excerpt,
+      }],
+      metrics: { total_ms: 4800, stages_ms: { generate: 2500 }, channels: { dense: 37, sparse: 20 } },
+    });
+
+    const sidebar = page.locator(".sidebar");
+    const rail = page.locator(".ask-rail");
+    const readingPanel = page.locator(".ask-workspace .chat");
+    const boxes = await Promise.all([sidebar.boundingBox(), rail.boundingBox(), readingPanel.boundingBox()]);
+    const [navBounds, railBounds, readingBounds] = boxes;
+    if (!navBounds || !railBounds || !readingBounds) throw new Error("桌面三个区域应可见");
+    expect(railBounds.x - navBounds.x - navBounds.width).toBe(22);
+    expect(readingBounds.x - railBounds.x - railBounds.width).toBeCloseTo(12);
+    const navigation = sidebar.getByRole("link", { name: "全部 AI 动态" });
+    await expect(navigation).toHaveCSS("color", "rgb(63, 66, 71)");
+    await expect(navigation).toHaveCSS("font-weight", "550");
+    await expect(sidebar.getByRole("link", { name: "AI 问答" })).toHaveCSS("font-weight", "700");
+    await expect(sidebar.getByRole("navigation", { name: "工程导航" })).toHaveCSS("border-top-width", "1px");
+    expect(await rail.evaluate((el) => getComputedStyle(el).backgroundColor))
+      .not.toEqual(await readingPanel.evaluate((el) => getComputedStyle(el).backgroundColor));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    await expect(page.locator(".chat-turn")).toHaveCount(1);
+    await expect(page.locator(".chat-head-count")).toHaveText("第 2 / 2 轮");
+    await expect(page.locator(".funnel")).not.toHaveAttribute("open", "");
+    await expect(page.getByRole("heading", { name: "版本与来源" })).toBeVisible();
+    const log = page.locator(".chat-log");
+    const dateControl = page.getByRole("button", { name: /^检索时间/ });
+    const before = await page.locator(".ask-form").boundingBox();
+    const beforeDate = await dateControl.boundingBox();
+    expect(before && before.y + before.height).toBeLessThanOrEqual(viewport.height);
+    expect(beforeDate && beforeDate.y + beforeDate.height).toBeLessThanOrEqual(viewport.height);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height);
+    await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await log.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    expect(await page.locator(".ask-form").boundingBox()).toEqual(before);
+    expect(await dateControl.boundingBox()).toEqual(beforeDate);
+    await page.getByRole("button", { name: "上一轮" }).click();
+    await expect(page.locator(".chat-question")).toHaveText("OpenAI Java SDK 的发布说明在哪里？");
+    await page.getByRole("button", { name: "下一轮" }).click();
     await expect(page.locator(".chat-question")).toHaveText(question);
-    await expect(page.locator(".ask-body")).toBeVisible();
-  }
-  await complete("OpenAI Java SDK 的发布说明在哪里？", 0, {});
-  const question = "OpenAI Java SDK v4.119.0 更新了什么？";
-  await complete(question, 1, {
-    askedAt: "2026-12-09T04:30:00Z",
-    plan: { time_range: null },
-    answerMarkdown: [
-      "这轮先核对 v4.119.0，再区分版本说明、迁移指引和相邻版本的变更。官方 GitHub 发布页是这一轮的主要来源 [1]。",
-      "### 版本与来源",
-      "目标版本为 **v4.119.0**。可从引用直接查看所用段落，然后打开完整发布说明 [1]。",
-      "### 阅读时的核对顺序",
-      "- 先确认页面上的 tag 与提问相符。\n- 再阅读变更列表对应条目。\n- 需要升级时，检查项目锁定的版本与运行环境。",
-      "### 与历史版本对照",
-      ...Array.from({ length: 20 }, (_, index) => "逐项对照 " + (index + 1) + "。按发布标签比较对应的官方段落。"),
-    ].join("\n\n"),
-    citations: [{
-      number: 1, title: "OpenAI Java SDK v4.119.0", itemId: "release",
-      sourceName: "OpenAI GitHub Releases", sourceTier: "primary",
-      url: "https://github.com/openai/openai-java/releases/tag/v4.119.0",
-      excerpt: "Release v4.119.0",
-    }],
-    metrics: { total_ms: 4800, stages_ms: { generate: 2500 }, channels: { dense: 37, sparse: 20 } },
+    expect(await log.evaluate(el => el.scrollTop)).toBe(0);
+    await page.getByRole("button", { name: /^检索时间/ }).click();
+    await expect(page.getByLabel("开始日期")).toBeInViewport();
+    await page.getByRole("button", { name: /^检索时间/ }).click();
+    await page.locator("summary.ask-history-title").click();
+    await expect(page.getByRole("button", { name: /官方发布说明和迁移指南/ })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("workspace-desktop.png"), animations: "disabled" });
+
+    await page.locator(".ask-sources summary").click();
+    const row = page.locator(".ask-source");
+    await expect(row.locator(".ask-source-meta")).toHaveText("OpenAI GitHub Releases · 发布 2026-12-05");
+    await expect(row.locator(".ask-source-snippet")).toHaveText(/^api: group Completions.+…$/);
+    await expect(row).not.toContainText("长摘录末尾");
+    await expect(row).not.toContainText("本文据此写道");
+    expect(await page.locator(".ask-form").boundingBox()).toEqual(before);
+    expect(await dateControl.boundingBox()).toEqual(beforeDate);
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.locator(".ask-source-snippet")).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("source-list.png"), animations: "disabled" });
+
+    const source = row.getByRole("button", { name: "OpenAI Java SDK v4.119.0" });
+    await source.focus();
+    await page.keyboard.press("Enter");
+    const panel = page.getByRole("dialog", { name: "OpenAI Java SDK v4.119.0" });
+    await expect(panel.locator("blockquote")).toHaveText(excerpt);
+    await expect(panel.getByText("一手", { exact: true })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "站内详情" })).toHaveAttribute("href", "/items/release");
+    await expect(panel.getByRole("link", { name: /阅读原文/ })).toHaveAttribute(
+      "href", "https://github.com/openai/openai-java/releases/tag/v4.119.0",
+    );
+    await page.screenshot({ path: info.outputPath("source-panel.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(source).toBeFocused();
+    await row.getByRole("button", { name: "返回答案中的引用 1" }).click();
+    await expect(page.locator(".cite-ref").first()).toBeFocused();
+
+    await page.getByRole("button", { name: /官方发布说明和迁移指南/ }).click();
+    await expect(page.locator(".chat-question")).toHaveText("历史版本有哪些变化？");
+    await expect(page.locator(".chat-turn")).toHaveCount(1);
+    await expect(page.locator(".chat-head-count")).toHaveText("第 2 / 2 轮");
   });
-
-  await expect(page.locator(".chat-turn")).toHaveCount(1);
-  await expect(page.locator(".chat-head-count")).toHaveText("第 2 / 2 轮");
-  await expect(page.locator(".funnel")).not.toHaveAttribute("open", "");
-  await expect(page.getByRole("heading", { name: "版本与来源" })).toBeVisible();
-  const log = page.locator(".chat-log");
-  const before = await page.locator(".ask-form").boundingBox();
-  expect(before && before.y + before.height).toBeLessThanOrEqual(viewport.height);
-  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height);
-  await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  expect(await log.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-  expect(await page.locator(".ask-form").boundingBox()).toEqual(before);
-  await page.getByRole("button", { name: "上一轮" }).click();
-  await expect(page.locator(".chat-question")).toHaveText("OpenAI Java SDK 的发布说明在哪里？");
-  await page.getByRole("button", { name: "下一轮" }).click();
-  await expect(page.locator(".chat-question")).toHaveText(question);
-  expect(await log.evaluate(el => el.scrollTop)).toBe(0);
-  await page.getByRole("button", { name: /^检索时间/ }).click();
-  await expect(page.getByLabel("开始日期")).toBeInViewport();
-  await page.getByRole("button", { name: /^检索时间/ }).click();
-  await page.locator("summary.ask-history-title").click();
-  await expect(page.getByRole("button", { name: /官方发布说明和迁移指南/ })).toBeInViewport();
-  const workspace = await page.locator(".main-inner").boundingBox();
-  expect(workspace).not.toBeNull();
-  await page.screenshot({ path: info.outputPath("workspace-desktop.png"), clip: workspace!, animations: "disabled" });
-
-  await page.getByRole("button", { name: /官方发布说明和迁移指南/ }).click();
-  await expect(page.locator(".chat-question")).toHaveText("历史版本有哪些变化？");
-  await expect(page.locator(".chat-turn")).toHaveCount(1);
-  await expect(page.locator(".chat-head-count")).toHaveText("第 2 / 2 轮");
-});
+}
 
 test("updates real progress and keeps refusal notes and retrieval details on demand", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
