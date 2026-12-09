@@ -622,6 +622,7 @@ def select_evidence(
     hits: list[ChunkHit],
     *,
     question: str = "",
+    required_release_version: str | None = None,
     per_item: int = 2,
     per_source: int = MAX_PER_SOURCE,
     limit: int = MAX_EVIDENCE,
@@ -659,8 +660,12 @@ def select_evidence(
     # ranking below this depth cannot reach the evidence set anyway.
     pool = [hit for hit in hits[: limit * 6]]
     facts = load_chunk_facts(connection, [hit.chunk_id for hit in pool])
-    version = requested_release_version(question)
+    version = required_release_version or requested_release_version(question)
     release = release_candidates(question, version, pool, facts) if version else None
+    if required_release_version and release is None:
+        # A version resolved from the conversation needs positive official
+        # evidence. Unmatched repositories must not re-open the general pool.
+        release = []
     if release is not None:
         pool = release
 
@@ -818,6 +823,7 @@ async def _from_cache(
     inherited_window: TimeRange | None = None,
     time_question: str | None = None,
     followup_entity_id: str | None = None,
+    required_release_version: str | None = None,
 ) -> tuple[Answer | None, _CacheState]:
     """Serve from cache when it is safe to, and report why when it is not.
 
@@ -857,6 +863,8 @@ async def _from_cache(
         fingerprint += f"|deepseek-current-price:{deepseek_tariff_fingerprint(connection)}"
     if followup_entity_id:
         fingerprint += f"|subject:{followup_entity_id}"
+    if required_release_version:
+        fingerprint += f"|required-release:{required_release_version}"
     key = answer_key(
         question,
         fingerprint=fingerprint,
@@ -865,7 +873,11 @@ async def _from_cache(
     state = _CacheState(
         key=key,
         fingerprint=fingerprint,
-        allow_semantic=not current_pricing and requested_release_version(question) is None,
+        allow_semantic=(
+            not current_pricing
+            and required_release_version is None
+            and requested_release_version(question) is None
+        ),
     )
     client = cache_client()
 
@@ -1027,6 +1039,7 @@ async def answer_question(
         rewritten: str | None = None
         turns: list[Turn] = []
         followup_entity_id: str | None = None
+        required_release_version: str | None = None
         # The range this conversation is already looking at. The newest turn
         # that resolved one wins, so a follow-up that widens the window sets
         # the scope for the turns after it rather than being overruled by the
@@ -1036,11 +1049,10 @@ async def answer_question(
             turns = await turns_for(connection, conversation_id)
             inherited_window = _latest_window(turns)
             followup = resolve_entity_followup(connection, question, turns)
-            if followup and followup.choices:
-                choices = "、".join(f"「{name}」" for name in followup.choices)
+            if followup and followup.clarification:
                 result = Answer(
                     question=asked,
-                    answer_markdown=f"你指的是 {choices} 中的哪一个？请回复明确的名称。",
+                    answer_markdown=followup.clarification,
                     citations=[],
                     kind="clarification",
                     plan=build_plan(
@@ -1060,6 +1072,7 @@ async def answer_question(
             if followup and followup.entity:
                 standalone = followup.question
                 followup_entity_id = followup.entity.entity_id
+                required_release_version = followup.release_version
             else:
                 standalone, _ = await rewrite(llm, question, turns)
             if standalone != question:
@@ -1108,6 +1121,7 @@ async def answer_question(
             inherited_window=inherited_window,
             time_question=asked,
             followup_entity_id=followup_entity_id,
+            required_release_version=required_release_version,
         )
         if cached is not None:
             # A cache hit is still a turn. It used to return here untouched,
@@ -1183,7 +1197,11 @@ async def answer_question(
                 if selected_notice and hit.chunk_id == selected_notice.evidence.chunk_id
             ]
         chunk_ids, selection_stats = select_evidence(
-            connection, hits, question=question, trace=trace
+            connection,
+            hits,
+            question=question,
+            required_release_version=required_release_version,
+            trace=trace,
         )
         metrics["selection"] = selection_stats
         evidence = (

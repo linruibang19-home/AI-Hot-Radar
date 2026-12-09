@@ -37,12 +37,17 @@ def github_release_version(canonical_url: str) -> str | None:
     return version.group(1) if version else None
 
 
-def requested_release_version(question: str) -> str | None:
-    """Recognize a request for one release's changes, including bare versions."""
-    if not _RELEASE_DETAILS.search(question) or _RANGE.search(question):
+def single_release_version(question: str) -> str | None:
+    """Return one explicit version, excluding questions about a range of releases."""
+    if _RANGE.search(question):
         return None
     versions = release_versions(question)
     return next(iter(versions)) if len(versions) == 1 else None
+
+
+def requested_release_version(question: str) -> str | None:
+    """Recognize a request for one release's changes, including bare versions."""
+    return single_release_version(question) if _RELEASE_DETAILS.search(question) else None
 
 
 def release_candidates(

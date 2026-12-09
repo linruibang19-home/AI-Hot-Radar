@@ -37,6 +37,7 @@ from typing import Any
 from ahr.processing.llm import LlmClient, LlmUnavailableError
 from ahr.rag.cache import client as cache_client
 from ahr.rag.cache import get_transcript, put_transcript
+from ahr.rag.release_evidence import release_versions, single_release_version
 from ahr.rag.retrieval import EntityMention, entity_mentions
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ class Turn:
 _ORDINAL = re.compile(r"前者|后者|第[一二12][个款家项]")
 _SINGULAR = re.compile(r"(?<!其)它(?!们|俩)|[这那](?:个(?!月|星期|礼拜|季度)|[款家项种])(?!些)")
 _ELLIPTIC_TIME = re.compile(r"^那(?:上|下|本|这|最近|过去|今|昨)")
+_VERSION_REFERENCE = re.compile(r"[这那](?:一|个)?版(?:本)?|[该此]版本")
 _COLLECTIVE = re.compile(r"它们|它俩|两者|二者|双方|两款|两家")
 
 
@@ -87,23 +89,56 @@ _COLLECTIVE = re.compile(r"它们|它俩|两者|二者|双方|两款|两家")
 class EntityFollowup:
     question: str
     entity: EntityMention | None = None
-    choices: tuple[str, ...] = ()
+    clarification: str | None = None
+    release_version: str | None = None
+
+
+_CLARIFY_VERSION = "你指的是哪个产品和版本？请提供名称和版本号。"
 
 
 def resolve_entity_followup(
     connection: Any, question: str, turns: list[Turn]
 ) -> EntityFollowup | None:
-    """Handle explicit choices and ambiguous singular references in a multi-entity turn."""
+    """Resolve a specific release or a reference to one entity in a comparison."""
+    version_refs = _VERSION_REFERENCE.findall(question)
+    named = entity_mentions(connection, question) if version_refs else []
+    needs_version = bool(version_refs and not named and not release_versions(question))
     for anchor in reversed(turns):
         candidates = entity_mentions(connection, anchor.question)
-        if candidates:
+        if candidates or (needs_version and release_versions(anchor.question)):
             break
     else:
+        if needs_version:
+            return EntityFollowup(question, clarification=_CLARIFY_VERSION)
         return None
+
+    if needs_version:
+        if len(candidates) > 1:
+            return _clarify_entity(question, candidates)
+        version = single_release_version(anchor.question)
+        if not candidates or not version or len(version_refs) != 1:
+            return EntityFollowup(question, clarification=_CLARIFY_VERSION)
+        entity = candidates[0]
+        # The entity table may only know the vendor. Keep the full product
+        # name as written next to the version, e.g. "OpenAI Java SDK v4.119.0".
+        version_start = anchor.question.index(version)
+        entity_start = anchor.question.lower().rfind(entity.name.lower(), 0, version_start)
+        subject = (
+            anchor.question[entity_start : version_start + len(version)]
+            if entity_start >= 0
+            else f"{entity.name} v{version}"
+        )
+        return EntityFollowup(
+            _VERSION_REFERENCE.sub(lambda _: subject, question),
+            entity=entity,
+            release_version=version,
+        )
+
     if len(candidates) < 2:
         return None
 
-    named = entity_mentions(connection, question)
+    if not version_refs:
+        named = entity_mentions(connection, question)
     if named:
         if len(named) != 1 or named[0] not in candidates:
             return None
@@ -129,8 +164,15 @@ def resolve_entity_followup(
         not _COLLECTIVE.search(question)
         and (_SINGULAR.search(question) or _ELLIPTIC_TIME.search(question))
     ):
-        return EntityFollowup(question, choices=tuple(mention.name for mention in candidates))
+        return _clarify_entity(question, candidates)
     return None
+
+
+def _clarify_entity(question: str, candidates: list[EntityMention]) -> EntityFollowup:
+    choices = "、".join(f"「{candidate.name}」" for candidate in candidates)
+    return EntityFollowup(
+        question, clarification=f"你指的是 {choices} 中的哪一个？请回复明确的名称。"
+    )
 
 
 def load_turns(connection: Any, conversation_id: str, *, limit: int = MAX_TURNS) -> list[Turn]:

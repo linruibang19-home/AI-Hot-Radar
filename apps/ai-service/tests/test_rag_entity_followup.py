@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
-from ahr.processing.llm import TokenUsage
-from ahr.rag import service
+from ahr.processing.llm import StandbyDeferredError, TokenUsage
+from ahr.rag import conversation, service
 from ahr.rag.conversation import Turn, resolve_entity_followup
+from ahr.rag.planner import range_from_dates
 from ahr.rag.retrieval import ChunkHit
 
 NOW = datetime(2026, 12, 8, tzinfo=UTC)
@@ -55,6 +56,7 @@ def replay(monkeypatch: pytest.MonkeyPatch):
     connection = MagicMock()
     connection.__enter__.return_value = connection
     cursor = connection.cursor.return_value.__enter__.return_value
+    corpus = RELEASES.copy()
 
     def execute(sql: str, parameters: tuple) -> None:
         if "position(lower(name)" in sql:
@@ -63,20 +65,28 @@ def replay(monkeypatch: pytest.MonkeyPatch):
                 (row.entity_id, row.name) for row in RELEASES.values() if row.name.lower() in query
             ]
             return
-        rows = [RELEASES[entity_id] for entity_id in parameters[-1]]
+        rows = [(key, corpus[key]) for key in parameters[-1]]
         if "s.repository" in sql:
             cursor.fetchall.return_value = [
-                (row.entity_id, row.entity_id, None, row.entity_id, "primary", None, row.url)
-                for row in rows
+                (
+                    key,
+                    key,
+                    None,
+                    row.entity_id,
+                    "primary",
+                    row.url.split("/releases/")[0].removeprefix("https://github.com/"),
+                    row.url,
+                )
+                for key, row in rows
             ]
         elif "left(body_text" in sql:
-            cursor.fetchall.return_value = [(row.entity_id, row.passage) for row in rows]
+            cursor.fetchall.return_value = [(key, row.passage) for key, row in rows]
         else:
             assert "ch.body_text" in sql
             cursor.fetchall.return_value = [
                 (
-                    row.entity_id,
-                    row.entity_id,
+                    key,
+                    key,
                     row.passage,
                     row.name,
                     row.name,
@@ -87,13 +97,13 @@ def replay(monkeypatch: pytest.MonkeyPatch):
                     1,
                     row.published,
                 )
-                for row in rows
+                for key, row in rows
             ]
 
     def search(*_args, window, **_kwargs) -> list[ChunkHit]:
         return [
-            ChunkHit(row.entity_id, row.entity_id, 1, row.name, row.name, row.entity_id, "primary")
-            for row in RELEASES.values()
+            ChunkHit(key, key, 1, row.name, row.name, row.entity_id, "primary")
+            for key, row in corpus.items()
             if window is None or window[0] <= row.published < window[1]
         ]
 
@@ -110,7 +120,11 @@ def replay(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         service,
         "load_item_metadata",
-        Mock(return_value={key: {"subject_entities": {key}} for key in RELEASES}),
+        Mock(
+            side_effect=lambda _, keys: {
+                key: {"subject_entities": {corpus[key].entity_id}} for key in keys
+            }
+        ),
     )
     monkeypatch.setattr(service, "expand_parent", Mock(return_value=None))
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
@@ -124,6 +138,7 @@ def replay(monkeypatch: pytest.MonkeyPatch):
         return_value=(None, service._CacheState(key="fixture", fingerprint="fixture"))
     )
     monkeypatch.setattr(service, "_from_cache", cache)
+    connection.replay_corpus = corpus
     return connection, cache, turns
 
 
@@ -248,7 +263,98 @@ def test_a_request_about_both_entities_stays_on_the_general_path(replay) -> None
     assert resolve_entity_followup(connection, "还有其它资讯吗？", [FIRST]) is None
 
 
-async def test_semantic_and_exact_caches_are_bounded_by_subject(monkeypatch) -> None:
+VERSION_QUESTION = "那这个版本的用量和费用是按什么窗口分组的？"
+
+
+@pytest.mark.parametrize(
+    ("exact_present", "previous_question"),
+    [
+        (True, "OpenAI Java SDK v4.119.0 的官方发布说明有哪些新增功能？"),
+        (True, "OpenAI Java SDK v4.119.0 支持这个用法吗？"),
+        (False, "OpenAI Java SDK v4.119.0 的官方发布说明有哪些新增功能？"),
+    ],
+)
+async def test_version_followup_when_rewrite_cannot_use_standby(
+    replay, exact_present, previous_question
+) -> None:
+    connection, cache, turns = replay
+    scope = range_from_dates(date(2026, 12, 5), date(2026, 12, 5))
+    turns[:] = [
+        Turn(
+            previous_question,
+            ("OpenAI Java SDK v4.119.0 发布",),
+            (scope.start.isoformat(), scope.end.isoformat()),
+        )
+    ]
+    corpus = connection.replay_corpus
+    corpus.update(
+        {
+            "python": replace(PYTHON, published=JAVA.published),
+            "previous": replace(
+                JAVA, url=JAVA.url.replace("v4.119.0", "v4.118.0"), passage="旧版发布说明"
+            ),
+        }
+    )
+    if not exact_present:
+        del corpus["java"]
+
+    llm = _model(JAVA if exact_present else None)
+    generate = llm.summarize.side_effect
+
+    async def summarize(*, system_prompt, user_prompt, **kwargs):
+        if system_prompt == conversation.SYSTEM_PROMPT:
+            raise StandbyDeferredError("standby_deferred")
+        assert corpus["previous"].passage not in user_prompt
+        return await generate(user_prompt=user_prompt, **kwargs)
+
+    llm.summarize.side_effect = summarize
+    answer = await _ask(VERSION_QUESTION, llm, persist=False)
+
+    assert answer.question == VERSION_QUESTION
+    assert answer.plan and answer.plan.time_range and answer.plan.freshness_required
+    assert "OpenAI Java SDK v4.119.0" in answer.plan.question
+    assert answer.plan.time_range.start == scope.start
+    assert answer.plan.time_range.end == scope.end
+    assert cache.await_args.kwargs["followup_entity_id"] == JAVA.entity_id
+    assert answer.metrics["channels"]["dense"] == len(corpus)
+    assert answer.refused is not exact_present
+    assert [(row.canonical_url, row.excerpt) for row in answer.citations] == (
+        [(JAVA.url, JAVA.passage)] if exact_present else []
+    )
+    assert llm.summarize.await_count == int(exact_present)
+    if not exact_present:
+        assert answer.metrics["refusal_cause"] == "missing_exact_release_evidence"
+
+
+async def test_version_followup_clarifies_after_two_entities(replay) -> None:
+    _, cache, turns = replay
+    turns[:] = [Turn("OpenAI Java SDK v4.119.0 和 OpenAI Python SDK v2.9.0 有哪些变化？", ())]
+    llm = _model(None)
+
+    answer = await _ask(VERSION_QUESTION, llm, persist=False)
+
+    assert answer.kind == "clarification"
+    assert JAVA.name in answer.answer_markdown and PYTHON.name in answer.answer_markdown
+    assert not answer.citations
+    cache.assert_not_awaited()
+    llm.summarize.assert_not_awaited()
+
+
+async def test_version_followup_clarifies_after_two_versions_of_one_entity(replay) -> None:
+    _, cache, turns = replay
+    turns[:] = [Turn("OpenAI Java SDK v4.118.0 和 v4.119.0 的改动有哪些不同？", ())]
+    llm = _model(None)
+
+    answer = await _ask(VERSION_QUESTION, llm, persist=False)
+
+    assert answer.kind == "clarification"
+    assert "版本号" in answer.answer_markdown
+    assert not answer.citations
+    cache.assert_not_awaited()
+    llm.summarize.assert_not_awaited()
+
+
+async def test_semantic_and_exact_caches_are_bounded_by_subject_and_release(monkeypatch) -> None:
     monkeypatch.setattr(service, "corpus_fingerprint", Mock(return_value="fixed-corpus"))
     monkeypatch.setattr(service, "cache_client", Mock())
     monkeypatch.setattr(service, "get_answer", AsyncMock(return_value=None))
@@ -258,7 +364,13 @@ async def test_semantic_and_exact_caches_are_bounded_by_subject(monkeypatch) -> 
     monkeypatch.setattr(service, "semantic_lookup", lookup)
 
     states = []
-    for subject in (JAVA.entity_id, PYTHON.entity_id, None):
+    for subject, version in (
+        (JAVA.entity_id, None),
+        (PYTHON.entity_id, None),
+        (None, None),
+        (JAVA.entity_id, "4.119.0"),
+        (JAVA.entity_id, "4.118.0"),
+    ):
         _, state = await service._from_cache(
             Mock(),
             "有哪些新变化？",
@@ -266,7 +378,11 @@ async def test_semantic_and_exact_caches_are_bounded_by_subject(monkeypatch) -> 
             asked_at=NOW,
             report=AsyncMock(),
             followup_entity_id=subject,
+            required_release_version=version,
         )
         states.append(state)
-    assert len({state.key for state in states}) == 3
-    assert len({call.kwargs["fingerprint"] for call in lookup.await_args_list}) == 3
+    assert len({state.key for state in states}) == 5
+    assert [state.allow_semantic for state in states] == [True, True, True, False, False]
+    assert {call.kwargs["fingerprint"] for call in lookup.await_args_list} == {
+        state.fingerprint for state in states[:3]
+    }
