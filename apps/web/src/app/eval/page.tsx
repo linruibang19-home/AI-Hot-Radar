@@ -1,5 +1,6 @@
 import summary from "@/data/eval-summary.json";
 import gate from "@/data/release-gate.json";
+import { historicalReleasePassed } from "@/lib/rag-release";
 import { fetchRagStats } from "@/lib/rag-stats";
 
 import type { Metadata } from "next";
@@ -186,12 +187,9 @@ export default async function EvalPage() {
     summary;
   const state = await loadLive();
   const live = state?.quality ?? null;
-  // What share of today's corpus the frozen snapshot never sees. Derived on
-  // every request, so it falls on its own as the corpus grows — which is
-  // exactly the signal that the question set is due for a refresh.
-  const uncovered =
+  const corpusSizeRatio =
     state && state.corpusItems > 0
-      ? Math.max(0, 1 - release.snapshot.items / state.corpusItems)
+      ? release.snapshot.items / state.corpusItems
       : null;
   const last = rounds[rounds.length - 1];
   const first = rounds[0];
@@ -202,24 +200,6 @@ export default async function EvalPage() {
   const modelDrifted =
     live?.servingModel != null &&
     live.servingModel !== release.snapshot.generationModel;
-  // Refusals the model produced, which vary run to run, versus refusals the
-  // pipeline produced, which do not. Only the second kind blocks a release.
-  const codeSideCause = Object.keys(
-    release.generation.over_refusal_causes ?? {},
-  ).find((cause) => !STOCHASTIC_CAUSES.includes(cause));
-  // The same conditions `scripts/check_release_gate.py` enforces in CI, from
-  // the same file. The page used to hold its own literals, so the verdict shown
-  // here was never checked by anything that could fail a build.
-  const releasePassed =
-    release.retrieval["recall@20"] >= gate.recall_at_20_min &&
-    release.generation.citation_coverage >= gate.citation_coverage_min &&
-    release.generation.support_supported >= gate.support_supported_min &&
-    release.generation.presupposition_asserted_rate <=
-      gate.presupposition_asserted_rate_max &&
-    release.generation.over_refusal_rate <= OVER_REFUSAL_CEILING &&
-    codeSideCause === undefined &&
-    (!gate.specialist_must_pass || release.specialist.passed);
-
   return (
     <>
       <header className="page-head">
@@ -232,15 +212,14 @@ export default async function EvalPage() {
       <section className="quality-hero" aria-labelledby="release-gate-title">
         <div className="quality-hero-head">
           <div>
-            <div className="eyebrow">CURRENT RELEASE GATE</div>
             <h2 id="release-gate-title">
-              当前 RAG {releasePassed ? "达到发布门槛" : "未达到发布门槛"}
+              {historicalReleasePassed ? "历史评测基线通过" : "历史评测基线未通过"}
             </h2>
           </div>
           <span
-            className={`state ${releasePassed ? "verdict-pass" : "verdict-mixed"}`}
+            className={`state ${historicalReleasePassed ? "verdict-pass" : "verdict-mixed"}`}
           >
-            {releasePassed ? "可发布" : "需阻断"}
+            历史结果
           </span>
         </div>
         {/* One line, not a paragraph. What a reader needs before the numbers
@@ -266,17 +245,11 @@ export default async function EvalPage() {
             </span>
           </div>
         </div>
-        {/* How much of today's corpus the frozen set never sees. The panel said
-            「915 条内容」 and stopped there, so a reader could not tell that the
-            number had become a third of the library. It falls on its own as
-            ingestion continues, which is the refresh signal. */}
-        {uncovered !== null && state && (
+        {corpusSizeRatio !== null && state && (
           <p className="quality-coverage">
-            这 {release.snapshot.items} 条是标注当时的语料。全库现在有{" "}
-            <strong>{state.corpusItems.toLocaleString()}</strong> 条，
-            <strong>{percent(uncovered)}</strong> 从未参与过评测——门禁能证明
-            <strong>检索与引用机制没退步</strong>
-            ，不能证明新语料上的回答是对的。 那一半由下面的线上实测覆盖。
+            冻结评测使用 {release.snapshot.items} 条语料，约为当前全库{" "}
+            {state.corpusItems.toLocaleString()} 条的 <strong>{percent(corpusSizeRatio)}</strong>。
+            该比例用于说明语料规模差异。线上抽样见下方。
           </p>
         )}
         {modelDrifted && (
@@ -285,7 +258,7 @@ export default async function EvalPage() {
             上面的门禁结论是在 <code>
               {release.snapshot.generationModel}
             </code>{" "}
-            上跑出来的， 而近 {live?.days} 天实际回答问题的是{" "}
+            上跑出来的， 近 {live?.days} 天最近记录的问答调用模型为{" "}
             <code>{live?.servingModel}</code>。
             生成模型换了就必须重跑生成回归——在重跑并发布新快照之前，
             <strong>这块门禁不能代表线上正在跑的配置</strong>。

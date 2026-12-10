@@ -169,10 +169,6 @@ function ms(value: number) {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${value}ms`;
 }
 
-function percent(value: number) {
-  return `${(value * 100).toFixed(1)}%`;
-}
-
 export default async function OpsPage() {
   const stats = await load();
 
@@ -188,26 +184,9 @@ export default async function OpsPage() {
   }
 
   const { cost, latency, corpus, cache, retrieval } = stats;
-  const externalMs = latency.stages
-    .filter((s) => EXTERNAL.has(s.stage))
-    .reduce((sum, s) => sum + s.p50Ms, 0);
-  const localMs = latency.stages
-    .filter((s) => !EXTERNAL.has(s.stage))
-    .reduce((sum, s) => sum + s.p50Ms, 0);
-  const externalShare = latency.p50Ms ? externalMs / (externalMs + localMs) : 0;
-  const slowestStage = latency.stages.reduce(
-    (slowest, stage) => (stage.p95Ms > slowest.p95Ms ? stage : slowest),
-    latency.stages[0] ?? {
-      stage: "—",
-      samples: 0,
-      p50Ms: 0,
-      p95Ms: 0,
-      p99Ms: 0,
-      sloP95Ms: 0,
-      sloStatus: "insufficient_data" as const,
-      shareOfP50: 0,
-    },
-  );
+  const slowestStage = latency.stages
+    .filter((stage) => stage.sloStatus !== "insufficient_data")
+    .sort((left, right) => right.p95Ms - left.p95Ms)[0];
 
   return (
     <>
@@ -222,9 +201,8 @@ export default async function OpsPage() {
       >
         <div className="quality-hero-head">
           <div>
-            <div className="eyebrow">OPERATIONS CONCLUSION</div>
             <h2 id="operations-conclusion-title">
-              当前 p95 {SLO_LABELS[latency.sloStatus]}，主要延迟来自外部模型 API
+              问答延迟 p95
             </h2>
           </div>
           <span
@@ -234,11 +212,11 @@ export default async function OpsPage() {
           </span>
         </div>
         <p>
-          外部嵌入、重排、生成与支持度审计占中位请求约 {percent(externalShare)}
-          ； 当前最慢 p95 阶段是{" "}
-          {STAGES[slowestStage.stage] ?? slowestStage.stage}（
-          {ms(slowestStage.p95Ms)}
-          ）。优化优先级应放在供应商往返、超时和降级，不是本地 SQL 微调。
+          近 {latency.days} 天 · {latency.queries} 次问答。
+          {slowestStage && (
+            <>达到样本门槛的阶段中，{STAGES[slowestStage.stage] ?? slowestStage.stage}
+              的 p95 最高（{ms(slowestStage.p95Ms)}，{slowestStage.samples} 次）。</>
+          )}
         </p>
       </section>
 
@@ -270,17 +248,6 @@ export default async function OpsPage() {
           <div className="stat-label">p99 延迟</div>
         </div>
       </div>
-
-      {/* Was three numbered cards. 01 restated the cost table below it and 02
-          restated the pricing notice directly beneath — the same sentence about
-          1,952 legacy calls appeared twice on one screen. 03 was the only one
-          carrying something the tables could not: what to do next. The 01/02/03
-          numbering implied a sequence these parallel claims never had. */}
-      <p className="ops-takeaway">
-        <strong>下一步：</strong>保持 SiliconFlow 嵌入/重排不变；生成模型记录在
-        数据库的单行配置里，换模型后新调用会带上新的价目快照，
-        与旧模型的成本、延迟和质量可以直接比较。
-      </p>
 
       {/* Methodology, folded. It explains how the numbers above were
           computed — needed to trust them, not needed to read them. */}
@@ -374,13 +341,6 @@ export default async function OpsPage() {
 
       <section className="eval-section">
         <h2 className="section-title">延迟去了哪里</h2>
-        <div className="notice">
-          外部 API 往返（嵌入 / 重排 / 生成 / 支持度审计）占 p50 的{" "}
-          <strong>{(externalShare * 100).toFixed(1)}%</strong>
-          ，本地检索、融合、父块展开合计 <strong>{ms(localMs)}</strong>。
-          直接后果：<strong>想压延迟只能动网络侧</strong>， 优化本地 SQL
-          一毫秒也省不下来；反过来，任何「多算几路」的本地实验成本可以忽略。
-        </div>
         <div className="table-scroll">
           <table className="table eval-table">
             <thead>

@@ -4,6 +4,13 @@
     "retrievalRunId": "B9-20260924T080154Z",
     "generationRunId": "GEN-20260924T075902Z",
     "specialistRunId": "SPECIALIST-20260924T080157Z",
+    "profile": {
+      "release": null,
+      "generator": "deepseek-v4-flash",
+      "generationConfig": null,
+      "prompt": null,
+      "retrieval": null
+    },
     "snapshot": {
       "cutoff": "2026-08-03T23:59:00+08:00",
       "items": 1167,

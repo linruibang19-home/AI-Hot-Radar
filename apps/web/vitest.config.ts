@@ -5,6 +5,8 @@ import { defineConfig } from "vitest/config";
 // but Vitest does not know about. Without this, any test importing a module
 // that uses the alias fails to load.
 export default defineConfig({
+  // Next owns the production JSX transform. Render TSX in Vitest's SSR tests.
+  oxc: { jsx: { runtime: "automatic" } },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

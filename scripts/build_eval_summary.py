@@ -24,6 +24,7 @@ Re-run after any new evaluation:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -443,6 +444,43 @@ def _by_category(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _acceptance_profile(
+    generation: dict[str, Any], retrieval: dict[str, Any], specialist: dict[str, Any]
+) -> dict[str, str | None]:
+    """Only associate the release score with metadata recorded by the actual runs."""
+    generated = generation.get("runtime_profile") or {}
+    ranked = retrieval.get("runtime_profile") or {}
+    focused = specialist.get("runtime_profile") or {}
+    release = generated.get("release")
+    retrieval_id = generated.get("retrieval")
+    matching_retrieval_runs = (
+        all(run.get("release") == release and run.get("retrieval") == retrieval_id
+            for run in (ranked, focused))
+        and generation.get("questions") == retrieval.get("golden_questions")
+        and generation.get("corpus_cutoff") == "asked_at"
+        and all(run.get("corpus_snapshot") == retrieval.get("corpus_snapshot")
+                for run in (generation, specialist))
+        and retrieval.get("variant") == "B9-dimensions"
+        and [retrieval.get(key) for key in (
+            "chunk_depth", "sparse_depth", "rerank_candidates", "rerank_top_n", "fusion_weights"
+        )] == [60, 40, 40, 24, "default"]
+        and (specialist.get("candidate_limit"), specialist.get("top_n")) == (40, 24)
+    )
+
+    def identifier(value: object, pattern: str) -> str | None:
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    same_generation = generated.get("generator") == generation["llm"]
+    return {
+        "release": identifier(release, r"(?!0{40})[0-9a-f]{40}"),
+        "generator": generation["llm"],
+        "generationConfig": identifier(generated.get("generationConfig"), r"[0-9a-f]{64}")
+        if same_generation else None,
+        "prompt": identifier(generated.get("prompt"), r"\S+"),
+        "retrieval": identifier(retrieval_id, r"[0-9a-f]{64}") if matching_retrieval_runs else None,
+    }
+
+
 def build() -> dict[str, Any]:
     rounds = []
     for entry in ROUNDS:
@@ -510,6 +548,9 @@ def build() -> dict[str, Any]:
             "retrievalRunId": release_retrieval["run_id"],
             "generationRunId": release_generation["run_id"],
             "specialistRunId": release_specialist["run_id"],
+            "profile": _acceptance_profile(
+                generation_config, retrieval_config, release_specialist["config"]
+            ),
             "snapshot": {
                 "cutoff": corpus_snapshot["snapshot_cutoff"],
                 "items": corpus_snapshot["items_in_snapshot"],

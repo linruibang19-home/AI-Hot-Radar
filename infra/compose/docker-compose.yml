@@ -121,6 +121,7 @@ services:
       dockerfile: Dockerfile
     environment:
       APP_ENV: ${APP_ENV:-local}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-change-me}
       # The public quota (AHR-API-500 §4: 3/min, 20/day) defends against a
       # crawler on an unauthenticated endpoint. A local stack has no such
       # exposure, and everything behind the Docker gateway shares one bucket —
@@ -273,6 +274,7 @@ services:
       # in the container and never reaches a browser; mutations are made with
       # the operator's own credential, which the web tier does not hold.
       AHR_ADMIN_VIEWER_TOKEN: ${AHR_ADMIN_VIEWER_TOKEN:-local-development-viewer-token-do-not-deploy}
+      AHR_OPERATIONS_ACCESS_KEY: ${AHR_OPERATIONS_ACCESS_KEY:-}
     ports:
       - "3000:3000"
     depends_on:

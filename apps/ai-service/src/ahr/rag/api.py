@@ -26,28 +26,90 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ahr.processing.llm import LlmUnavailableError
+from ahr.config import get_settings
+from ahr.processing.llm import LlmClient, LlmUnavailableError
 from ahr.processing.llm import build_client_from_env as build_llm
 from ahr.rag.answer import Answer
-from ahr.rag.embeddings import EmbeddingUnavailableError
+from ahr.rag.embeddings import EmbeddingClient, EmbeddingUnavailableError
 from ahr.rag.embeddings import build_client_from_env as build_embedder
+from ahr.rag.model_operations import ModelOperations, model_operations_summary
 from ahr.rag.ratelimit import caller_id, check, get_client
-from ahr.rag.rerank import RerankUnavailableError
+from ahr.rag.rerank import RerankClient, RerankUnavailableError
 from ahr.rag.rerank import build_client_from_env as build_reranker
+from ahr.rag.runtime_profile import RagProfile, runtime_profile
 from ahr.rag.service import answer_question
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/rag", tags=["rag"])
+profile_router = APIRouter(prefix="/internal/v1/rag")
+
+
+def _require_internal_token(authorization: Annotated[str | None, Header()] = None) -> None:
+    token = get_settings().internal_service_token
+    if not token or not secrets.compare_digest(
+        (authorization or "").encode(), f"Bearer {token}".encode()
+    ):
+        raise HTTPException(status_code=401, detail="internal authorization required")
+
+
+def _configured_generation() -> LlmClient | None:
+    try:
+        return build_llm()
+    except LlmUnavailableError:
+        return None
+
+
+@profile_router.get(
+    "/profile", include_in_schema=False, dependencies=[Depends(_require_internal_token)]
+)
+def read_profile(response: Response) -> RagProfile:
+    """Startup and request configuration only. No provider probe or completion."""
+    response.headers["Cache-Control"] = "no-store"
+    embedder: EmbeddingClient | None
+    reranker: RerankClient | None
+    llm = _configured_generation()
+    try:
+        embedder = build_embedder()
+        reranker = build_reranker()
+    except (EmbeddingUnavailableError, RerankUnavailableError, ValueError):
+        embedder, reranker = None, None
+    return runtime_profile(embedder, reranker, llm)
+
+
+@profile_router.get(
+    "/model-operations", include_in_schema=False, dependencies=[Depends(_require_internal_token)]
+)
+def read_model_operations(response: Response) -> ModelOperations:
+    import psycopg
+
+    settings = get_settings()
+    llm = _configured_generation()
+    try:
+        with psycopg.connect(
+            settings.database_url,
+            connect_timeout=2,
+            options="-c statement_timeout=1500 -c default_transaction_read_only=on",
+        ) as connection:
+            snapshot = model_operations_summary(
+                connection, llm, standby_limit=settings.llm_deepseek_fallback_answer_daily_requests
+            )
+    except psycopg.Error as exc:
+        logger.warning("model operations snapshot unavailable: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="model operations unavailable") from None
+    response.headers["Cache-Control"] = "no-store"
+    return snapshot
+
 
 MAX_QUESTION_CHARS = 300
 

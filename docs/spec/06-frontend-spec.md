@@ -67,6 +67,12 @@ app/
 - 显示“检索至某时刻”，不得写成永久事实；
 - 降级、部分证据、不确定和拒答有独立视觉状态。
 
+### 运维工作台
+
+- 站点侧栏进入 `/admin/operations`，页内导航切换生产概览、问答验收、模型运行和信源健康。
+- 依据 [ADR-0057](../adr/0057-browser-sessions-for-read-only-operations.md) 提供只读登录和退出。每个请求验证权限后才读取管理数据，四页均不进入索引。
+- 信源后台旧地址跳转到信源健康。公开评测 `/eval` 和运行统计 `/ops` 保留。
+
 ## 5. SEO 与元数据
 
 - item/story/topic/report 生成 canonical、OpenGraph、JSON-LD；
