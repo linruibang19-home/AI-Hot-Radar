@@ -1,4 +1,4 @@
-import { readOperations } from "./admin-read";
+import { isCount, isRecord, isTimestamp, readOperations } from "./admin-read";
 
 export const ragStatus = {
   ANSWERED: "已回答",
@@ -19,37 +19,24 @@ export type OverviewSnapshot = {
   } | null;
 };
 
-function record(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
-function timestamp(value: unknown): value is string {
-  return typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-    && Number.isFinite(Date.parse(value));
-}
-
 function nullableTimestamp(value: unknown): boolean {
-  return value === null || timestamp(value);
-}
-
-function count(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return value === null || isTimestamp(value);
 }
 
 function isSnapshot(value: unknown): value is OverviewSnapshot {
-  if (!record(value) || !timestamp(value.asOf)) return false;
+  if (!isRecord(value) || !isTimestamp(value.asOf)) return false;
   const { crawl, dailyReport, rag } = value;
-  return record(crawl) && count(crawl.succeeded) && count(crawl.failed)
+  return isRecord(crawl) && isCount(crawl.succeeded) && isCount(crawl.failed)
     && nullableTimestamp(crawl.latestCompletedAt)
     && (dailyReport === null || (
-      record(dailyReport) && typeof dailyReport.periodKey === "string"
+      isRecord(dailyReport) && typeof dailyReport.periodKey === "string"
       && /^\d{4}-\d{2}-\d{2}$/.test(dailyReport.periodKey)
       && nullableTimestamp(dailyReport.publishedAt)
     ))
     && (rag === null || (
-      record(rag) && typeof rag.status === "string" && Object.hasOwn(ragStatus, rag.status)
+      isRecord(rag) && typeof rag.status === "string" && Object.hasOwn(ragStatus, rag.status)
       && (rag.model === null || typeof rag.model === "string")
-      && timestamp(rag.completedAt) && typeof rag.cacheReplay === "boolean"
+      && isTimestamp(rag.completedAt) && typeof rag.cacheReplay === "boolean"
     ));
 }
 

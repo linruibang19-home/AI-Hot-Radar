@@ -44,11 +44,20 @@ public class RagProfileController {
 
     @GetMapping("/api/v1/admin/operations/rag-profile")
     public ResponseEntity<JsonNode> profile() {
+        return readWorker("/internal/v1/rag/profile");
+    }
+
+    @GetMapping("/api/v1/admin/operations/models")
+    public ResponseEntity<JsonNode> models() {
+        return readWorker("/internal/v1/rag/model-operations");
+    }
+
+    private ResponseEntity<JsonNode> readWorker(String path) {
         if (!token.isBlank()) {
             try {
                 var profile =
                         worker.get()
-                                .uri("/internal/v1/rag/profile")
+                                .uri(path)
                                 .headers(
                                         headers -> {
                                             headers.setBearerAuth(token);

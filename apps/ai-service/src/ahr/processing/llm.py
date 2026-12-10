@@ -468,6 +468,10 @@ class LlmClient:
         return self._config.model
 
     @property
+    def standby_model_name(self) -> str | None:
+        return None
+
+    @property
     def generation_route(self) -> tuple[str, dict[str, str | int | float | None]]:
         """Configuration of the primary route, without its credential."""
         return self._config.base_url, {
@@ -687,6 +691,10 @@ class FailoverLlmClient(LlmClient):
         self._cooldown = cooldown
         self._budget = budget
         self._stack = AsyncExitStack()
+
+    @property
+    def standby_model_name(self) -> str:
+        return self._standby.model_name
 
     async def __aenter__(self) -> LlmClient:
         async with AsyncExitStack() as entering:

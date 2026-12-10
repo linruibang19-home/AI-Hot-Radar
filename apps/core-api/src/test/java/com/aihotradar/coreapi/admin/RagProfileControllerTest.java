@@ -14,6 +14,8 @@ import com.aihotradar.coreapi.observability.RequestIdFilter;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -44,14 +46,16 @@ class RagProfileControllerTest {
         upstream.verify();
     }
 
-    @Test
-    void reads_profile_with_service_credential_and_correlated_request_id() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"rag-profile,profile", "models,model-operations"})
+    void reads_worker_with_service_credential_and_correlated_request_id(
+            String adminPath, String workerPath) throws Exception {
         allowViewer();
-        upstream.expect(requestTo(WORKER + "/internal/v1/rag/profile"))
+        upstream.expect(requestTo(WORKER + "/internal/v1/rag/" + workerPath))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer worker-example"))
                 .andExpect(header(RequestIdFilter.REQUEST_ID_HEADER, "acceptance-fixture"))
                 .andRespond(withSuccess("{\"generator\":\"fixture-model\"}", MediaType.APPLICATION_JSON));
-        mvc.perform(get(PATH)
+        mvc.perform(get("/api/v1/admin/operations/" + adminPath)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer viewer-example")
                         .header(RequestIdFilter.REQUEST_ID_HEADER, "acceptance-fixture"))
                 .andExpect(status().isOk())

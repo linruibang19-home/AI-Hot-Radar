@@ -127,6 +127,7 @@ event: error      data: {problem}
 - `GET /admin/sources/summary`：返回当前环境 PostgreSQL 中的登记/启用/关闭数、配置版本和数据更新时间；
 - `GET /admin/operations/overview`：返回同一数据库快照中的采集、日报和问答概览。采集按最近一小时内结束的调度轮询统计；日报仅取最新一期已发布记录；问答只返回最近已完成轮次的结果、模型及缓存复用标记。备份监控没有校验数据接口，暂由页面标为未接入；
 - `GET /admin/operations/rag-profile`：通过现有管理读权限查询 AI Service 主用问答配置的版本元数据，缺失字段返回 null。运行配置读失败返回 503；
+- `GET /admin/operations/models`：返回主备配置、近 30 天最近生成的已发布问答和最近一次缓存复用，以及非缓存计时轮次的耗时与样本量；
 - `POST /admin/sources/{id}/run`；
 - `GET /admin/jobs`；
 - `POST /admin/jobs/{id}/retry`；
@@ -144,6 +145,9 @@ event: error      data: {problem}
 
 `GET /internal/v1/rag/profile` 使用内网 Bearer 令牌，输出与管理接口相同的配置元数据，
 仅用于和冻结评测记录比对。字段由运行中的 AI Service 产生，构建提交来自镜像打包时的 Git SHA。
+
+`GET /internal/v1/rag/model-operations` 沿用内网 Bearer 令牌。读出的主备用于与最近生成记录比对，
+只有模型名与配置版本匹配时才归因。缓存复用保留原答案模型，复制的原耗时不进入新计时统计。
 
 要核对一份新评测，使用固定 AI Service 镜像生成主集生成、主集召回、专项召回三份记录。
 评测摘要从三份原始记录提取共同的发布版本和检索配置，旧记录缺字段时保留为 null。

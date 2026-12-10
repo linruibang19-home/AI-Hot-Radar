@@ -59,11 +59,14 @@ def latency_slo(stage: str) -> int:
     return _bounded_env_int(name, default, minimum=100, maximum=300_000)
 
 
-def slo_status(samples: int, p95_ms: int, threshold_ms: int) -> str:
-    minimum = _bounded_env_int(
+def slo_minimum_samples() -> int:
+    return _bounded_env_int(
         "RAG_SLO_MIN_SAMPLES", DEFAULT_SLO_MIN_SAMPLES, minimum=1, maximum=10_000
     )
-    if samples < minimum:
+
+
+def slo_status(samples: int, p95_ms: int, threshold_ms: int) -> str:
+    if samples < slo_minimum_samples():
         return "insufficient_data"
     return "ok" if p95_ms <= threshold_ms else "breached"
 

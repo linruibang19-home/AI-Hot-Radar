@@ -171,6 +171,20 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SubscriptionResponse'}
         '400': {$ref: '#/components/responses/Problem'}
+  /admin/operations/models:
+    get:
+      operationId: getModelOperations
+      security: [{adminBearer: []}]
+      responses:
+        '200':
+          description: Configured routes, recent answer evidence, and non-cached request latency
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModelOperations'}
+        '401':
+          description: Bearer credential missing or invalid
+        '503':
+          description: AI Service snapshot could not be read
   /admin/operations/rag-profile:
     get:
       operationId: getRagAcceptanceProfile
@@ -242,6 +256,37 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    ModelOperations:
+      type: object
+      required: [asOf, windowDays, primaryModel, standbyModel, standbyDailyLimit, generated, cached, latency]
+      properties:
+        asOf: {type: string, format: date-time}
+        windowDays: {type: integer, minimum: 1}
+        primaryModel: {type: [string, 'null']}
+        standbyModel: {type: [string, 'null']}
+        standbyDailyLimit: {type: [integer, 'null'], minimum: 0}
+        generated:
+          type: [object, 'null']
+          required: [model, completedAt, route]
+          properties:
+            model: {type: string}
+            completedAt: {type: string, format: date-time}
+            route: {enum: [primary, standby, unconfirmed]}
+        cached:
+          type: [object, 'null']
+          required: [originalModel, completedAt]
+          properties:
+            originalModel: {type: [string, 'null']}
+            completedAt: {type: string, format: date-time}
+        latency:
+          type: object
+          required: [samples, p50Ms, p95Ms, sloP95Ms, minimumSamples]
+          properties:
+            samples: {type: integer, minimum: 0}
+            p50Ms: {type: [integer, 'null'], minimum: 0}
+            p95Ms: {type: [integer, 'null'], minimum: 0}
+            sloP95Ms: {type: integer, minimum: 1}
+            minimumSamples: {type: integer, minimum: 1}
     RagAcceptanceProfile:
       type: object
       required: [release, generator, generationConfig, prompt, retrieval]

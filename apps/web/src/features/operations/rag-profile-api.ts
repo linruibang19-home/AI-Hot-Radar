@@ -1,4 +1,4 @@
-import { readOperations } from "./admin-read";
+import { isRecord, readOperations } from "./admin-read";
 import type { ModelProfile } from "./status";
 
 const fields = {
@@ -10,10 +10,9 @@ const fields = {
 };
 
 function isProfile(value: unknown): value is ModelProfile {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const profile = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
   return Object.entries(fields).every(([field, pattern]) => {
-    const fieldValue = profile[field];
+    const fieldValue = value[field];
     return fieldValue === null || (typeof fieldValue === "string" && pattern.test(fieldValue));
   });
 }
