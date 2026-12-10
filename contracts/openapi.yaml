@@ -171,6 +171,21 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SubscriptionResponse'}
         '400': {$ref: '#/components/responses/Problem'}
+  /admin/operations/overview:
+    get:
+      operationId: getOperationsOverview
+      security: [{adminBearer: []}]
+      responses:
+        '200':
+          description: Read-only snapshot of scheduled polling, the latest published daily report, and the latest completed RAG turn
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationsOverview'}
+        '401':
+          description: Bearer credential missing or invalid
   /admin/sources/summary:
     get:
       operationId: getSourceRegistrySummary
@@ -213,6 +228,32 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    OperationsOverview:
+      type: object
+      required: [asOf, crawl, dailyReport, rag]
+      properties:
+        asOf: {type: string, format: date-time}
+        crawl:
+          type: object
+          required: [succeeded, failed, latestCompletedAt]
+          properties:
+            succeeded: {type: integer, minimum: 0}
+            failed: {type: integer, minimum: 0}
+            latestCompletedAt: {type: [string, 'null'], format: date-time}
+        dailyReport:
+          type: [object, 'null']
+          required: [periodKey, publishedAt]
+          properties:
+            periodKey: {type: string, format: date}
+            publishedAt: {type: [string, 'null'], format: date-time}
+        rag:
+          type: [object, 'null']
+          required: [status, model, completedAt, cacheReplay]
+          properties:
+            status: {enum: [ANSWERED, REFUSED, FAILED, CLARIFICATION]}
+            model: {type: [string, 'null']}
+            completedAt: {type: string, format: date-time}
+            cacheReplay: {type: boolean}
     Item:
       type: object
       required: [id, title, canonicalUrl, source, observedAt]

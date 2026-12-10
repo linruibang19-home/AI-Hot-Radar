@@ -8,6 +8,7 @@ import {
   sources,
 } from "./preview-data";
 import { latencyVerdict, modelVerdict, releaseVerdict, sourceVerdict } from "./status";
+import { Stats } from "./Stats";
 import type { Tone } from "./status";
 
 export const pages = {
@@ -40,20 +41,6 @@ const pausedCount = sourceRows.filter(({ verdict }) => verdict.group === "paused
 
 function Status({ children, tone }: { children: ReactNode; tone: Tone }) {
   return <span className="ops-status" data-tone={tone}>{children}</span>;
-}
-
-function Stats({ items }: { items: { label: string; value: ReactNode; note: string }[] }) {
-  return (
-    <dl className="ops-stats">
-      {items.map(({ label, value, note }) => (
-        <div className="ops-stat" key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-          <dd className="ops-stat-note">{note}</dd>
-        </div>
-      ))}
-    </dl>
-  );
 }
 
 function Overview() {
@@ -208,7 +195,7 @@ const views = { index: Overview, quality: Quality, models: Models, sources: Sour
 export function Workbench({ page }: { page: WorkbenchPage }) {
   const Page = views[page];
   return (
-    <div className="ops-workbench">
+    <div className="ops-surface ops-workbench">
       <a className="ops-skip" href="#workbench-main">跳到正文</a>
       <aside className="ops-nav">
         <a className="ops-brand" href="index.html">AI HOT RADAR</a>

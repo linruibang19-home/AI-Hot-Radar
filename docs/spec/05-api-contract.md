@@ -125,6 +125,7 @@ event: error      data: {problem}
 
 - `GET/PATCH /admin/sources/{id}`；
 - `GET /admin/sources/summary`：返回当前环境 PostgreSQL 中的登记/启用/关闭数、配置版本和数据更新时间；
+- `GET /admin/operations/overview`：返回同一数据库快照中的采集、日报和问答概览。采集按最近一小时内结束的调度轮询统计；日报仅取最新一期已发布记录；问答只返回最近已完成轮次的结果、模型及缓存复用标记。备份监控没有校验数据接口，暂由页面标为未接入；
 - `POST /admin/sources/{id}/run`；
 - `GET /admin/jobs`；
 - `POST /admin/jobs/{id}/retry`；
