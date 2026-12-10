@@ -81,6 +81,7 @@ def fold_by_story(
     *,
     limit: int,
     reasons: dict[str, str] | None = None,
+    story_limit: int = MAX_PER_STORY,
 ) -> list[str]:
     """Collapse same-event passages, preserving retrieval order otherwise.
 
@@ -128,7 +129,7 @@ def fold_by_story(
             kept.append(chunk_id)
         else:
             taken = per_story.get(story, 0)
-            if taken >= MAX_PER_STORY:
+            if taken >= story_limit:
                 note(chunk_id, "story_fold")
                 continue
 

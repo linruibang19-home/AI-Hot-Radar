@@ -80,7 +80,7 @@ from ahr.rag.current_pricing import (
 from ahr.rag.dated_notices import notice_question, resolve_notice
 from ahr.rag.dimensions import Candidate, apply_dimensions
 from ahr.rag.embeddings import EmbeddingClient
-from ahr.rag.folding import fold_by_story, load_chunk_facts, main_source_first
+from ahr.rag.folding import MAX_PER_STORY, fold_by_story, load_chunk_facts, main_source_first
 from ahr.rag.fusion import apply_boosts, reciprocal_rank_fusion
 from ahr.rag.incremental import AnswerStream, JsonStringExtractor
 from ahr.rag.meta import answer_meta, looks_like_meta
@@ -157,6 +157,13 @@ logger = logging.getLogger(__name__)
 # llama.cpp, and not enough for one publisher to fill a ten-slot budget.
 MAX_PER_SOURCE = 3
 FOLLOWUP_EVIDENCE_MISSING = "检索范围内没有找到该实体的原文证据"
+GENERATION_UNAVAILABLE = "生成服务暂时不可用，请重试。"
+DAILY_BRIEF_EVIDENCE_MISSING = "检索范围内没有找到带发布时间的原文"
+DAILY_BRIEF_PROMPT_VERSION = f"{ANSWER_PROMPT_VERSION}-daily-brief-v1"
+DAILY_BRIEF_PROMPT = (
+    "将检索范围内的关键 AI 动态整理成至多五条简报。同一事件只列一次，"
+    "每条附原文编号。事件可少于五条，勿用未核实内容凑数。"
+)
 
 # Kept as the default depth; the per-question choice lives in `router.py`.
 RERANK_CANDIDATES = DEFAULT_CANDIDATES
@@ -383,6 +390,9 @@ async def retrieve(
         window = (retrieval_plan.time_range.start, retrieval_plan.time_range.end)
     filter_window = window if retrieval_plan.freshness_required else None
     temporal_window = window
+    published_only = bool(
+        retrieval_plan.time_range and retrieval_plan.time_range.basis == "published_time"
+    )
     if corpus_cutoff is not None:
         filter_window = bound_to_cutoff(filter_window, corpus_cutoff)
         temporal_window = bound_to_cutoff(window, corpus_cutoff) if window else None
@@ -395,7 +405,13 @@ async def retrieve(
     await mark("embed", step, cached=query_vector is not None)
 
     step = time.monotonic()
-    dense = dense_search(connection, vector, limit=VECTOR_PASSAGE_TOP_K, window=filter_window)
+    dense = dense_search(
+        connection,
+        vector,
+        limit=VECTOR_PASSAGE_TOP_K,
+        window=filter_window,
+        published_only=published_only,
+    )
     await mark("dense", step, found=len(dense))
 
     # Entities before the keyword channel, not after. They were resolved further
@@ -420,6 +436,7 @@ async def retrieve(
         window=filter_window,
         extra_terms=aliases,
         entity_terms=names + aliases,
+        published_only=published_only,
     )
     await mark("sparse", step, found=len(sparse), aliases=len(aliases))
 
@@ -433,6 +450,7 @@ async def retrieve(
             content_type=temporal_content_type,
             official_only=temporal_official_only,
             entity_ids=query_family_entities,
+            published_only=published_only,
         )
         temporal_channel = "entity_temporal" if query_family_entities else "temporal"
         channels[temporal_channel] = temporal
@@ -671,6 +689,7 @@ def select_evidence(
     per_source: int = MAX_PER_SOURCE,
     limit: int = MAX_EVIDENCE,
     trace: RetrievalTrace | None = None,
+    daily_brief: bool = False,
 ) -> tuple[list[str], dict[str, Any]]:
     """Turn a ranking into an evidence set: cap per document and per source, then fold events.
 
@@ -702,6 +721,9 @@ def select_evidence(
     # Facts up front now, because the source cap needs `source_id` *while*
     # capping rather than after it. Bounded to a multiple of the budget: the
     # ranking below this depth cannot reach the evidence set anyway.
+    if daily_brief:
+        per_item = 1
+        limit = min(limit, 5)
     pool = [hit for hit in hits[: limit * 6]]
     facts = load_chunk_facts(connection, [hit.chunk_id for hit in pool])
     version = required_release_version or requested_release_version(question)
@@ -743,7 +765,13 @@ def select_evidence(
             break
 
     fold_reasons: dict[str, str] = {}
-    folded = fold_by_story(capped, facts, limit=limit, reasons=fold_reasons)
+    folded = fold_by_story(
+        capped,
+        facts,
+        limit=limit,
+        reasons=fold_reasons,
+        story_limit=1 if daily_brief else MAX_PER_STORY,
+    )
     ordered = main_source_first(folded, facts)
 
     if trace is not None:
@@ -902,6 +930,8 @@ async def _from_cache(
     # questions cannot make two different time intervals interchangeable.
     # The semantic index also excludes answers cached under an older gate.
     fingerprint = f"{corpus}|{ANSWER_PROMPT_VERSION}|{ANSWER_PIPELINE_VERSION}|time-v1:{scope}"
+    if window and window.basis == "published_time":
+        fingerprint += f"|published_time:{DAILY_BRIEF_PROMPT_VERSION}"
     if notice := notice_question(question, plan):
         fingerprint += f"|dated-notice:{notice.subject}:{notice.perspective}"
     if current_pricing:
@@ -1013,6 +1043,15 @@ def bound_to_cutoff(
     if window is None:
         return (_EPOCH, cutoff)
     return (window[0], min(window[1], cutoff))
+
+
+def _mark_generation_failure(
+    metrics: dict[str, Any], exc: LlmUnavailableError, started: float
+) -> None:
+    metrics["refusal_cause"] = "generation_unavailable"
+    metrics["generation_failure"] = {"stage": "generate", "reason": exc.reason}
+    metrics["stages_ms"]["generate"] = int((time.monotonic() - started) * 1000)
+    logger.warning("generation failed: %s (%s)", exc, exc.reason)
 
 
 def _audit_candidate(
@@ -1283,6 +1322,10 @@ async def answer_question(
         )
         metrics["cache"] = cache_state.as_metrics()
         step = time.monotonic()
+        daily_brief = bool(
+            retrieval_plan.time_range and retrieval_plan.time_range.basis == "published_time"
+        )
+        prompt_version = DAILY_BRIEF_PROMPT_VERSION if daily_brief else ANSWER_PROMPT_VERSION
         current_pricing = current_deepseek_pricing(question)
         selected_notice = None
         notice = notice_question(question, retrieval_plan)
@@ -1308,6 +1351,7 @@ async def answer_question(
             question=question,
             required_release_version=required_release_version,
             trace=trace,
+            daily_brief=daily_brief,
         )
         metrics["selection"] = selection_stats
         evidence = (
@@ -1362,6 +1406,10 @@ async def answer_question(
                 metrics["refusal_cause"] = "missing_followup_entity_evidence"
                 refusal = FOLLOWUP_EVIDENCE_MISSING
                 limitations = []
+            elif daily_brief:
+                metrics["refusal_cause"] = "missing_daily_brief_evidence"
+                refusal = DAILY_BRIEF_EVIDENCE_MISSING
+                limitations = []
             else:
                 refusal = "检索为空"
                 limitations = ["检索没有返回任何内容"]
@@ -1401,35 +1449,38 @@ async def answer_question(
                 )
                 usage = TokenUsage()
             else:
+                system_prompt = SYSTEM_PROMPT
+                if current_pricing:
+                    system_prompt += "\n\n" + CURRENT_PRICING_PROMPT
+                if daily_brief:
+                    system_prompt += "\n\n" + DAILY_BRIEF_PROMPT
                 with standby_for(standby):
                     raw, usage = await _generate(
                         llm,
-                        system_prompt=SYSTEM_PROMPT
-                        + ("\n\n" + CURRENT_PRICING_PROMPT if current_pricing else ""),
+                        system_prompt=system_prompt,
                         user_prompt=build_user_prompt(question, evidence, retrieval_plan),
                         evidence=evidence,
                         on_delta=None if current_pricing else on_delta,
                     )
         except LlmUnavailableError as exc:
-            logger.warning("generation failed: %s", exc)
-            # Labelled, like every other refusal. Without this the evaluation
-            # reported `unrecorded` for all 78 answerable questions during a
-            # provider outage — an `over_refusal_rate` of 1.0 that looks exactly
-            # like a catastrophic quality regression and is a billing problem.
-            # The whole point of `refusal_cause` is that a report never leaves
-            # someone bisecting for a defect that is not there.
-            metrics["refusal_cause"] = "generation_unavailable"
-            return Answer(
-                question=question,
+            _mark_generation_failure(metrics, exc, step)
+            metrics["total_ms"] = int((time.monotonic() - started) * 1000)
+            metrics["prompt_version"] = prompt_version
+            result = Answer(
+                question=asked,
                 answer_markdown="",
                 citations=[],
-                limitations=[f"生成服务不可用：{exc}"],
                 refused=True,
-                refusal_reason="生成服务不可用",
+                refusal_reason=GENERATION_UNAVAILABLE,
+                conversation_id=conversation_id,
+                rewritten_question=rewritten,
                 plan=retrieval_plan,
                 metrics=metrics,
                 asked_at=moment,
             )
+            if persist:
+                _persist(connection, result)
+            return result
 
         metrics["stages_ms"]["generate"] = int((time.monotonic() - step) * 1000)
 
@@ -1757,7 +1808,7 @@ async def answer_question(
                 "prompt_tokens": usage.prompt_tokens,
                 "completion_tokens": usage.completion_tokens,
                 "cached_tokens": usage.cached_tokens,
-                "prompt_version": None if selected_notice else ANSWER_PROMPT_VERSION,
+                "prompt_version": None if selected_notice else prompt_version,
                 "model_config_version": usage.model.version
                 if usage.model
                 else None
@@ -1775,7 +1826,9 @@ async def answer_question(
         # own metrics blob. Any spend report built from `llm_usage` was
         # therefore quietly excluding the thing most worth watching.
         if selected_notice is None:
-            _record_answer_usage(connection, client=llm, usage=usage, serving=persist)
+            _record_answer_usage(
+                connection, client=llm, usage=usage, serving=persist, prompt_version=prompt_version
+            )
 
         # Support scoring used to sit here, after the answer was already fixed.
         # It has moved above `check_invariants`, because a score that arrives
@@ -1836,6 +1889,8 @@ async def _save_answer(
     cited_hits: list[str],
 ) -> None:
     _persist(connection, result)
+    if result.metrics.get("refusal_cause") == "generation_unavailable":
+        return
     trace.mark_cited(cited_hits)
     try:
         persist_trace(connection, uuid.UUID(str(result.query_id)), trace)
@@ -1921,9 +1976,10 @@ async def _answer_model_brief(
                 user_prompt=evidence.prompt(plan.question, plan),
                 json_mode=True,
             )
-    except LlmUnavailableError:
-        result.refusal_reason = "生成服务不可用"
-        metrics["refusal_cause"] = "generation_unavailable"
+    except LlmUnavailableError as exc:
+        result.refusal_reason = GENERATION_UNAVAILABLE
+        metrics["prompt_version"] = COMPOSITE_BRIEF_VERSION
+        _mark_generation_failure(metrics, exc, started)
         return result
 
     generation_ms = int((time.monotonic() - started) * 1000)
@@ -2118,10 +2174,14 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     # the issued form since the planner shipped.
     issued = str(plan.get("question") or "")
     metrics = row[5] or {}
-    refused = row[3] == "REFUSED"
+    refused = row[3] in {"REFUSED", "FAILED"}
     refusal = "检索到的内容不足以回答这个问题" if refused else None
     if refused and metrics.get("refusal_cause") == "missing_followup_entity_evidence":
         refusal = FOLLOWUP_EVIDENCE_MISSING
+    if refused and metrics.get("refusal_cause") == "missing_daily_brief_evidence":
+        refusal = DAILY_BRIEF_EVIDENCE_MISSING
+    if metrics.get("refusal_cause") == "generation_unavailable":
+        refusal = GENERATION_UNAVAILABLE
     return {
         "queryId": row[0],
         "question": row[1],
@@ -2163,6 +2223,7 @@ def load_history(connection: Any, limit: int = HISTORY_LIMIT) -> list[dict[str, 
         cursor.execute(
             _CONVERSATION_SELECT
             + """
+             WHERE q.status <> 'FAILED'
              GROUP BY q.id
              ORDER BY q.completed_at DESC NULLS LAST
              LIMIT %s
@@ -2369,6 +2430,8 @@ def _persist(connection: Any, answer: Answer) -> None:
     """
     query_id = uuid.uuid4()
     answer.query_id = str(query_id)
+    failed = answer.metrics.get("refusal_cause") == "generation_unavailable"
+    status = "FAILED" if failed else "REFUSED" if answer.refused else "ANSWERED"
     with connection.cursor() as cursor:
         cursor.execute(
             """
@@ -2380,11 +2443,11 @@ def _persist(connection: Any, answer: Answer) -> None:
             """,
             (
                 query_id,
-                answer.conversation_id,
+                None if failed else answer.conversation_id,
                 answer.question,
                 Json(answer.plan.as_dict() if answer.plan else {}),
                 answer.answer_markdown,
-                "REFUSED" if answer.refused else "ANSWERED",
+                status,
                 Json(
                     {
                         "model": answer.model,

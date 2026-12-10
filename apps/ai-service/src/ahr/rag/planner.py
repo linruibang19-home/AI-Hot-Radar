@@ -353,6 +353,13 @@ def _explicit_range(kind: str, local_now: datetime) -> TimeRange | None:
     return None
 
 
+_DAILY_BRIEF = re.compile(
+    r"(?:今天|今日)(?:有哪些|有什么)?ai(?:圈|行业)?"
+    r"(?:(?:前沿|最新)?(?:动态|新闻|资讯)(?:有哪些|有什么)?|发生了什么)",
+    re.I,
+)
+
+
 def classify(question: str) -> QueryType:
     for pattern, query_type in _TYPE_PATTERNS:
         if pattern.search(question):
@@ -411,7 +418,8 @@ def plan(
     if moment.tzinfo is None:
         raise ValueError("asked_at must be timezone-aware")
 
-    query_type = classify(question)
+    daily_brief = bool(_DAILY_BRIEF.fullmatch(re.sub(r"\s+", "", question).rstrip("？?。")))
+    query_type = "recent_updates" if daily_brief else classify(question)
     time_range = resolve_time_range(
         time_question if time_question is not None else question, moment
     )
@@ -425,6 +433,8 @@ def plan(
     notes: list[str] = []
     if window_override is not None:
         time_range = range_from_dates(*window_override)
+        if daily_brief:
+            time_range = replace(time_range, basis="published_time")
         notes.append("时间范围由提问者指定")
         return RetrievalPlan(
             question=question,
@@ -457,6 +467,9 @@ def plan(
             label=f"最近 {UNSPECIFIED_DAYS} 天",
         )
         notes.append(f"问题未含时间词，按默认 {UNSPECIFIED_DAYS} 天检索")
+
+    if daily_brief and time_range is not None:
+        time_range = replace(time_range, basis="published_time")
 
     return RetrievalPlan(
         question=question,

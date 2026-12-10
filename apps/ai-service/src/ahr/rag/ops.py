@@ -412,6 +412,7 @@ def live_quality_summary(connection: Any, *, days: int = 30) -> dict[str, Any]:
                    )
               FROM rag_query
              WHERE created_at >= now() - make_interval(days => %s)
+               AND status IN ('ANSWERED', 'REFUSED')
             """,
             (days,),
         )

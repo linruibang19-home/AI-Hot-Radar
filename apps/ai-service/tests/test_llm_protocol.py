@@ -201,11 +201,29 @@ async def test_truncated_provider_stream_is_not_success(protocol: GenerationProt
         ) as c,
         LlmClient(_config(protocol), client=c) as llm,
     ):
-        with pytest.raises(LlmUnavailableError, match="stream ended without a complete answer"):
+        with pytest.raises(
+            LlmUnavailableError, match="stream ended without a complete answer"
+        ) as failure:
             async for _ in llm.stream_summarize(
                 system_prompt="s", user_prompt="u", usage=TokenUsage()
             ):
                 pass
+        assert failure.value.reason == "incomplete_stream"
+
+
+async def test_messages_token_limit_reports_a_safe_stop_reason() -> None:
+    events = _events(MESSAGES)
+    events[-2] = {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(lambda _: _sse(events))) as c,
+        LlmClient(_config(MESSAGES), client=c) as llm,
+    ):
+        with pytest.raises(LlmUnavailableError, match="without a complete message") as failed:
+            async for _ in llm.stream_summarize(
+                system_prompt="s", user_prompt="u", usage=TokenUsage()
+            ):
+                pass
+    assert failed.value.reason == "max_tokens"
 
 
 @pytest.mark.parametrize(

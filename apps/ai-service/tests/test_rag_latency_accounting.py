@@ -32,7 +32,8 @@ def test_total_ms_is_not_also_set_earlier() -> None:
     the dictionary update, which is how the first version drifted."""
     source = inspect.getsource(service.answer_question)
     brief, primary = source.split("\n        hits, retrieval_plan, metrics = await retrieve(")
-    assert primary.count('"total_ms"') == 1
+    completed = primary.split("\n        parsed = parse_model_output(raw)", 1)[1]
+    assert completed.count('"total_ms"') == 1
     assert brief.count('"total_ms"') == 1
     assert brief.index("await _answer_model_brief(") < brief.index('"total_ms"')
 

@@ -17,13 +17,21 @@ class GenerationProtocol(StrEnum):
 class ProtocolError(ValueError):
     """A safe failure reason, never built from an upstream body."""
 
-    def __init__(self, message: str, *, code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, code: int | None = None, reason: str = "protocol_error"
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.reason = reason
 
 
 _MINIMAX_HOSTS = frozenset({"api.minimax.cn", "api.minimaxi.com", "api.minimax.io"})
 _MESSAGE_STOPS = frozenset({"end_turn", "stop_sequence"})
+
+
+def _incomplete_message(stop: object) -> ProtocolError:
+    reason = "max_tokens" if stop == "max_tokens" else "unexpected_stop"
+    return ProtocolError("generation ended without a complete message", reason=reason)
 
 
 @dataclass(frozen=True)
@@ -193,7 +201,7 @@ def completion(
     _assert_provider_ok(data)
     if protocol == GenerationProtocol.MESSAGES:
         if _str(data.get("stop_reason")) not in _MESSAGE_STOPS:
-            raise ProtocolError("generation ended without a complete message")
+            raise _incomplete_message(data.get("stop_reason"))
         text = _text_blocks(data.get("content"), "text")
     elif protocol == GenerationProtocol.RESPONSES:
         if data.get("status") != "completed":
@@ -248,7 +256,7 @@ class GenerationStream:
                 if stop is not None:
                     self._message_stop_ok = _str(stop) in _MESSAGE_STOPS
                     if not self._message_stop_ok:
-                        raise ProtocolError("generation ended without a complete message")
+                        raise _incomplete_message(stop)
                 self._usage(data.get("usage"))
             elif event == "message_stop":
                 self.done = self._message_stop_ok
@@ -289,7 +297,9 @@ class GenerationStream:
 
     def finish(self) -> None:
         if self.strict and (not self.done or not self._visible):
-            raise ProtocolError("generation stream ended without a complete answer")
+            raise ProtocolError(
+                "generation stream ended without a complete answer", reason="incomplete_stream"
+            )
 
     def _usage(self, raw: object) -> None:
         self.usage.update(normalize_usage(self.protocol, raw))

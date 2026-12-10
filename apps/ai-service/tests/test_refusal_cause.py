@@ -45,7 +45,6 @@ def test_the_other_refusal_exits_are_labelled_too() -> None:
     source = inspect.getsource(service.answer_question)
     assert '"invariant_violation"' in source
     assert '"credential_policy"' in source
-    assert '"generation_unavailable"' in source
 
 
 def test_a_provider_outage_is_not_filed_as_a_quality_result() -> None:

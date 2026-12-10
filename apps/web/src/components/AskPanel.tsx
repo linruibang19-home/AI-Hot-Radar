@@ -94,6 +94,7 @@ export interface AnswerPayload {
   rewrittenQuestion?: string | null;
   metrics?: {
     total_ms?: number;
+    refusal_cause?: string;
     evidence?: number;
     degraded?: string[];
     /** Other names for the same vendor that the question was expanded to. */
@@ -481,6 +482,7 @@ function ChatTurn({
 
   const range = turn.plan?.time_range;
   const limitations = turn.limitations;
+  const generationFailed = turn.metrics?.refusal_cause === "generation_unavailable";
 
   return (
     <article className={`chat-turn${isLatest ? " is-latest" : ""}`}>
@@ -535,6 +537,8 @@ function ChatTurn({
 
           {turn.kind === "clarification" ? (
             <p className="ask-kind" role="status">{turn.answerMarkdown}</p>
+          ) : generationFailed ? (
+            <p className="ask-kind" role="status">生成服务暂时不可用，请重新提问。</p>
           ) : turn.refused ? (
             <div className="ask-refusal">
               <strong>证据不足</strong>
@@ -887,8 +891,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     setStages([]);
     setStreamed("");
 
-    const fail = (message: string, canRetry = true) => {
-      retainRequest(request, { message, retry: canRetry ? request : undefined });
+    const fail = (message: string, canRetry = true, retryRequest = request) => {
+      retainRequest(retryRequest, { message, retry: canRetry ? retryRequest : undefined });
     };
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -949,6 +953,16 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             // The progress rides along on the turn, so this answer keeps its
             // own trace once the next question has been asked.
             const landed = { ...(payload as AnswerPayload), stages: seen };
+            if (landed.metrics?.refusal_cause === "generation_unavailable") {
+              const calendar = landed.plan?.time_range?.calendar;
+              const retryWindow = request.window ?? (
+                landed.plan?.freshness_required && calendar?.wholeDays
+                  ? { from: calendar.from, to: calendar.to }
+                  : undefined
+              );
+              fail("生成服务暂时不可用，请重试", true, { ...request, window: retryWindow });
+              return;
+            }
             // The thread the next question continues. The server mints it on
             // the first turn, so the client never invents an id that would then
             // have to be trusted.

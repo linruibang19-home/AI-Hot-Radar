@@ -114,6 +114,16 @@ def test_running_out_of_budget_is_not_reported_as_folding() -> None:
     assert "story_fold" not in reasons.values()
 
 
+def test_daily_brief_can_keep_only_one_source_per_event() -> None:
+    facts = {
+        "a": ChunkFacts("a", "item-a", "story-1", "source-a", "primary"),
+        "b": ChunkFacts("b", "item-b", "story-1", "source-b", "secondary"),
+        "c": ChunkFacts("c", "item-c", "story-2", "source-c", "primary"),
+    }
+    assert fold_by_story(["a", "b", "c"], facts, limit=5) == ["a", "b", "c"]
+    assert fold_by_story(["a", "b", "c"], facts, limit=5, story_limit=1) == ["a", "c"]
+
+
 def test_selection_translates_the_reasons_without_inventing_any() -> None:
     source = inspect.getsource(service.select_evidence)
     # The reasons come from `fold_by_story`; an earlier version reconstructed

@@ -143,6 +143,7 @@ def dense_search(
     *,
     limit: int = VECTOR_PASSAGE_TOP_K,
     window: tuple[datetime, datetime] | None = None,
+    published_only: bool = False,
 ) -> list[ChunkHit]:
     """Nearest chunks by cosine distance, newest revision only.
 
@@ -163,7 +164,7 @@ def dense_search(
     at ef_search 800 it dropped up to 10% of the exact top 20 on some of 167
     real questions.
     """
-    if window is None:
+    if window is None and not published_only:
         rows = _dense_ranked_first(connection, query_vector, limit=limit)
         if rows is not None:
             return rows
@@ -185,6 +186,7 @@ def dense_search(
              WHERE ch.is_active
                AND ch.embedding IS NOT NULL
                AND ci.duplicate_of_id IS NULL
+               AND (NOT %s OR ci.published_at IS NOT NULL)
                AND (%s::timestamptz IS NULL
                     OR COALESCE(ci.published_at, ci.observed_at) >= %s)
                AND (%s::timestamptz IS NULL
@@ -194,6 +196,7 @@ def dense_search(
             """,
             (
                 str(query_vector),
+                published_only,
                 window[0] if window else None,
                 window[0] if window else None,
                 window[1] if window else None,
@@ -224,6 +227,7 @@ def temporal_search(
     content_type: str | None = None,
     official_only: bool = False,
     entity_ids: frozenset[str] = frozenset(),
+    published_only: bool = False,
 ) -> list[ChunkHit]:
     """Chunks from items published inside the window, newest first.
 
@@ -254,6 +258,7 @@ def temporal_search(
               JOIN source s ON s.id = ci.source_id
              WHERE ch.is_active
                AND ci.duplicate_of_id IS NULL
+               AND (NOT %s OR ci.published_at IS NOT NULL)
                AND COALESCE(ci.published_at, ci.observed_at) >= %s
                AND COALESCE(ci.published_at, ci.observed_at) < %s
                AND (%s::text IS NULL OR ci.content_type = %s)
@@ -272,6 +277,7 @@ def temporal_search(
              ORDER BY ci.id, ch.ordinal
             """,
             (
+                published_only,
                 window[0],
                 window[1],
                 content_type,
@@ -757,6 +763,7 @@ def sparse_search(
     window: tuple[datetime, datetime] | None = None,
     extra_terms: list[str] | None = None,
     entity_terms: list[str] | None = None,
+    published_only: bool = False,
 ) -> list[ChunkHit]:
     """Keyword retrieval over the GIN index built in V001.
 
@@ -852,6 +859,7 @@ def sparse_search(
                                   AND ci.current_revision_id = cr.id
               JOIN source s ON s.id = ci.source_id
              WHERE ci.duplicate_of_id IS NULL
+               AND (NOT %s OR ci.published_at IS NOT NULL)
                AND (%s::timestamptz IS NULL
                     OR COALESCE(ci.published_at, ci.observed_at) >= %s)
                AND (%s::timestamptz IS NULL
@@ -863,6 +871,7 @@ def sparse_search(
                 lexemes,
                 idfs,
                 tsquery,
+                published_only,
                 window[0] if window else None,
                 window[0] if window else None,
                 window[1] if window else None,
