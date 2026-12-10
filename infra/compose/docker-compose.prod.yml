@@ -273,6 +273,7 @@ services:
       # Read-only by role: the web tier renders the source console and never
       # mutates, so compromising this container does not hand over ingestion.
       AHR_ADMIN_VIEWER_TOKEN: ${AHR_ADMIN_VIEWER_TOKEN:?AHR_ADMIN_VIEWER_TOKEN must be set}
+      AHR_OPERATIONS_ACCESS_KEY: ${AHR_OPERATIONS_ACCESS_KEY:-}
     depends_on:
       core-api:
         condition: service_healthy

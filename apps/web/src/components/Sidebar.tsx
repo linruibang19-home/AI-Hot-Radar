@@ -79,24 +79,13 @@ const ICONS: Record<string, ReactNode> = {
       <path d="m9 12 2 2 4-4" />
     </>
   ),
-  eval: (
-    <>
-      <path d="M3 3v18h18" />
-      <path d="m7 15 4-5 3 3 5-7" />
-    </>
-  ),
-  ops: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </>
-  ),
 };
 
 interface NavEntry {
   href: string;
   label: string;
   icon: keyof typeof ICONS;
+  private?: boolean;
 }
 
 const SECTIONS: { label: string; entries: NavEntry[] }[] = [
@@ -113,13 +102,9 @@ const SECTIONS: { label: string; entries: NavEntry[] }[] = [
     ],
   },
   {
-    // The evaluation record and the source health page are both "how do you
-    // know it works" rather than content, so they sit together.
-    label: "工程",
+    label: "运维",
     entries: [
-      { href: "/eval", label: "RAG 质量", icon: "eval" },
-      { href: "/ops", label: "运行状态", icon: "ops" },
-      { href: "/admin/sources", label: "信源后台", icon: "admin" },
+      { href: "/admin/operations", label: "运维工作台", icon: "admin", private: true },
     ],
   },
 ];
@@ -129,7 +114,7 @@ const SECTIONS: { label: string; entries: NavEntry[] }[] = [
  * children, so an item detail page keeps 全部 AI 动态 highlighted.
  */
 function isActive(pathname: string, href: string): boolean {
-  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+  return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
 }
 
 export function Sidebar() {
@@ -197,16 +182,17 @@ export function Sidebar() {
                       .filter(Boolean)
                       .join(" ")}
                     href={entry.href}
+                    prefetch={entry.private ? false : undefined}
                     aria-current={active ? "page" : undefined}
                     aria-busy={pending || undefined}
                     onClick={() => {
                       if (!active) setPendingHref(entry.href);
                     }}
                     onMouseEnter={() => {
-                      if (!active) router.prefetch(entry.href);
+                      if (!active && !entry.private) router.prefetch(entry.href);
                     }}
                     onFocus={() => {
-                      if (!active) router.prefetch(entry.href);
+                      if (!active && !entry.private) router.prefetch(entry.href);
                     }}
                   >
                     <Icon>{ICONS[entry.icon]}</Icon>

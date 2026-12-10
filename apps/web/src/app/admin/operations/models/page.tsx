@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
+import { OperationsFrame } from "@/features/operations/OperationsFrame";
+import { readOperationsAuthorization } from "@/features/operations/session";
 import { Stats } from "@/features/operations/Stats";
 import { fetchModelOperations, routeLabels } from "@/features/operations/model-operations-api";
 import type { ModelOperations } from "@/features/operations/model-operations-api";
 import { latencyVerdict } from "@/features/operations/status";
 import { formatShortDateTime } from "@/lib/datetime";
-import "@/features/operations/workbench.css";
 
 export const metadata: Metadata = { title: "模型运行", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -67,24 +67,25 @@ function ModelSnapshot({ snapshot }: { snapshot: ModelOperations }) {
           { label: "p95", value: duration(latency.p95Ms), note: `告警阈值 ${duration(latency.sloP95Ms)}` },
           { label: "计时样本", value: latency.samples, note: `认定超标至少需 ${latency.minimumSamples} 轮` },
         ]} />
+        <p><a href="/ops">查看模型用量与成本</a></p>
       </section>
     </>
   );
 }
 
 export default async function ModelOperationsPage() {
-  const result = await fetchModelOperations((await headers()).get("authorization"));
+  const result = await fetchModelOperations(await readOperationsAuthorization());
   return (
-    <section className="ops-surface ops-main ops-live" aria-labelledby="model-operations-title">
+    <OperationsFrame page="models" forbidden={result.state === "forbidden"}>
       <header className="ops-header">
-        <h1 id="model-operations-title">模型运行</h1>
+        <h1 id="operations-page-title">模型运行</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}
       </header>
       {result.state === "ready" ? <ModelSnapshot snapshot={result.snapshot} /> : (
         <section className="ops-panel">
-          <h2>{result.state === "forbidden" ? "需要运维只读权限" : "暂时无法读取模型运行数据"}</h2>
+          <h2>暂时无法读取模型运行数据</h2>
         </section>
       )}
-    </section>
+    </OperationsFrame>
   );
 }

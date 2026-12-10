@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
+import { OperationsFrame } from "@/features/operations/OperationsFrame";
+import { readOperationsAuthorization } from "@/features/operations/session";
 import { fetchSourceOperations, runtimeLabels } from "@/features/operations/source-operations-api";
 import type { SourceObservation, SourceOperations } from "@/features/operations/source-operations-api";
 import { formatShortDateTime } from "@/lib/datetime";
-import "@/features/operations/workbench.css";
 
 export const metadata: Metadata = { title: "信源健康", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -96,7 +96,7 @@ function SourceSnapshot({ snapshot, view }: { snapshot: SourceOperations; view: 
   };
   const visible = view === "all" ? rows : rows.filter(({ group }) => group === view);
   return (
-    <section className="ops-panel" aria-labelledby="source-observations">
+    <section className="ops-panel ops-source-health" aria-labelledby="source-observations">
       <h2 id="source-observations">采集记录</h2>
       <nav className="ops-filters" aria-label="筛选信源">
         {(Object.keys(views) as View[]).map((key) => (
@@ -121,18 +121,18 @@ export default async function SourceOperationsPage(
 ) {
   const { view } = await searchParams;
   const current = view === "all" || view === "paused" ? view : "attention";
-  const result = await fetchSourceOperations((await headers()).get("authorization"));
+  const result = await fetchSourceOperations(await readOperationsAuthorization());
   return (
-    <section className="ops-surface ops-main ops-live ops-source-health" aria-labelledby="source-operations-title">
+    <OperationsFrame page="sources" forbidden={result.state === "forbidden"}>
       <header className="ops-header">
-        <h1 id="source-operations-title">信源健康</h1>
+        <h1 id="operations-page-title">信源健康</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}
       </header>
       {result.state === "ready" ? <SourceSnapshot snapshot={result.snapshot} view={current} /> : (
         <section className="ops-panel">
-          <h2>{result.state === "forbidden" ? "需要运维只读权限" : "暂时无法读取信源数据"}</h2>
+          <h2>暂时无法读取信源数据</h2>
         </section>
       )}
-    </section>
+    </OperationsFrame>
   );
 }

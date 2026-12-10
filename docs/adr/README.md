@@ -53,6 +53,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 
 | 在截断前保留官方模型公告 | [0055](0055-reserve-official-model-announcements.md) |
 | 当日资讯简报和生成故障 | [0056](0056-daily-brief-evidence-and-generation-failures.md) |
+| 运维工作台使用独立的浏览器只读会话 | [0057](0057-browser-sessions-for-read-only-operations.md) |
 
 ## 维护规则
 

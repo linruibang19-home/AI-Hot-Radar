@@ -65,23 +65,9 @@ export interface TopicRef {
 
 const EMPTY_PAGE: ItemPage = { data: [], page: { nextCursor: null, hasMore: false } };
 
-/**
- * The web tier's own admin credential — read-only by role.
- *
- * Server-side only, so it never reaches a browser. The role matters more than
- * the secrecy: this container renders the source console and never mutates, so
- * the token it holds is one that *cannot* mutate. Compromising the web tier
- * therefore does not hand over the ingestion pipeline.
- */
-const ADMIN_VIEWER_TOKEN = process.env.AHR_ADMIN_VIEWER_TOKEN ?? "";
-
 async function getJson<T>(path: string, fallback: T): Promise<T> {
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
-      headers:
-        path.startsWith("/api/v1/admin/") && ADMIN_VIEWER_TOKEN
-          ? { Authorization: `Bearer ${ADMIN_VIEWER_TOKEN}` }
-          : {},
       // Deliberately uncached at this layer.
       //
       // `next: { revalidate: 60 }` was serving stale responses long past the
@@ -290,42 +276,6 @@ export async function fetchTopicMap(): Promise<TopicGroup[]> {
   }
 
   return [...groups.values()];
-}
-
-export interface SourceHealth {
-  id: string;
-  name: string;
-  organization: string;
-  profile: string;
-  priority: string;
-  tier: string;
-  runtimeState: string;
-  contentAccess: string;
-  lastSuccessAt?: string | null;
-  lastErrorCode?: string | null;
-  consecutiveFailures: number;
-  nextPollAt?: string | null;
-  /** Operator override of the registry: null means "follow config/sources.yaml". */
-  operatorEnabled?: boolean | null;
-  operatorNote?: string | null;
-  items: number;
-  fulltextSuccessRate?: number | null;
-}
-
-export interface SourceHealthSummary {
-  registered: number;
-  enabled: number;
-  disabled: number;
-  dataUpdatedAt?: string | null;
-  configVersion?: string | null;
-}
-
-export function fetchSourceHealth(): Promise<SourceHealth[]> {
-  return getJson<SourceHealth[]>("/api/v1/admin/sources", []);
-}
-
-export function fetchSourceHealthSummary(): Promise<SourceHealthSummary | null> {
-  return getJson<SourceHealthSummary | null>("/api/v1/admin/sources/summary", null);
 }
 
 /**

@@ -116,6 +116,52 @@
 
 .ops-panel p { margin-top: 8px; color: var(--muted); }
 .ops-section-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ops-live-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ops-live-toolbar .ops-filters { margin-top: 0; }
+.ops-signout {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ops-access { width: min(100%, 420px); }
+.ops-access form { display: grid; gap: 8px; margin-top: 14px; }
+.ops-access label { font-size: 14px; font-weight: 650; }
+.ops-access input[type="password"] {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+}
+.ops-access-submit {
+  justify-self: start;
+  margin-top: 4px;
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent);
+  color: white;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ops-access p[role="alert"] { color: #952e2e; }
 
 .ops-status {
   display: inline-flex;

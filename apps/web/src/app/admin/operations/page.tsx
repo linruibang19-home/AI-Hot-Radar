@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
+import { OperationsFrame } from "@/features/operations/OperationsFrame";
+import { readOperationsAuthorization } from "@/features/operations/session";
 import { formatShortDateTime } from "@/lib/datetime";
 import { fetchOperationsOverview, ragStatus } from "@/features/operations/overview-api";
 import type { OverviewSnapshot } from "@/features/operations/overview-api";
 import { Stats } from "@/features/operations/Stats";
-import "@/features/operations/workbench.css";
 
 export const metadata: Metadata = {
   title: "生产概览",
@@ -16,22 +16,25 @@ function Clock({ value }: { value: string }) {
   return <time dateTime={value}>{formatShortDateTime(value)}</time>;
 }
 
-export default async function OperationsOverviewPage() {
-  const result = await fetchOperationsOverview((await headers()).get("authorization"));
+export default async function OperationsOverviewPage(
+  { searchParams }: { searchParams?: Promise<{ access?: string | string[] }> },
+) {
+  const [authorization, params] = await Promise.all([readOperationsAuthorization(), searchParams]);
+  const result = await fetchOperationsOverview(authorization);
   return (
-    <section className="ops-surface ops-main ops-live" aria-labelledby="production-overview">
+    <OperationsFrame page="overview" forbidden={result.state === "forbidden"} loginFailed={params?.access === "denied"}>
       <header className="ops-header">
-        <h1 id="production-overview">生产概览</h1>
+        <h1 id="operations-page-title">生产概览</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}
       </header>
       {result.state === "ready" ? (
         <Overview snapshot={result.snapshot} />
       ) : (
         <div className="ops-panel">
-          <h2>{result.state === "forbidden" ? "需要运维只读权限" : "暂时无法读取运行数据"}</h2>
+          <h2>暂时无法读取运行数据</h2>
         </div>
       )}
-    </section>
+    </OperationsFrame>
   );
 }
 
@@ -42,8 +45,8 @@ function Overview({ snapshot }: { snapshot: OverviewSnapshot }) {
       {(crawl.failed > 0 || rag?.status === "FAILED") && (
         <section className="ops-panel" aria-labelledby="production-attention">
           <h2 id="production-attention">优先查看</h2>
-          {crawl.failed > 0 && <p>近 1 小时有 {crawl.failed} 次调度轮询失败。 <a href="/admin/sources">查看信源状态</a></p>}
-          {rag?.status === "FAILED" && <p>最近一轮问答失败。 <a href="/ops">查看问答运行数据</a></p>}
+          {crawl.failed > 0 && <p>近 1 小时有 {crawl.failed} 次调度轮询失败。 <a href="/admin/operations/sources">查看信源健康</a></p>}
+          {rag?.status === "FAILED" && <p>最近一轮问答失败。 <a href="/admin/operations/models">查看模型运行</a></p>}
         </section>
       )}
       <section aria-labelledby="production-links">

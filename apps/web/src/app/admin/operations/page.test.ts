@@ -23,7 +23,7 @@ describe("生产概览首屏", () => {
       ["unavailable", "暂时无法读取运行数据"],
     ] as const) {
       loadSnapshot.mockResolvedValue({ state });
-      const html = renderToStaticMarkup(await OperationsOverviewPage());
+      const html = renderToStaticMarkup(await OperationsOverviewPage({}));
       expect(html).toContain(label);
       expect(html).not.toContain("关键链路");
     }
@@ -35,7 +35,7 @@ describe("生产概览首屏", () => {
       state: "ready",
       snapshot: { asOf, crawl: { succeeded: 0, failed: 0, latestCompletedAt: null }, dailyReport: null, rag: null },
     });
-    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    const html = renderToStaticMarkup(await OperationsOverviewPage({}));
     expect(html).toContain("数据读取于");
     expect(html).toContain("无完成记录");
     expect(html).toContain("暂无已发布日报");
@@ -54,9 +54,9 @@ describe("生产概览首屏", () => {
         rag: { status: "ANSWERED", model: "deepseek-v4-flash", completedAt: asOf, cacheReplay: true },
       },
     });
-    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    const html = renderToStaticMarkup(await OperationsOverviewPage({}));
     expect(html).toContain("优先查看");
-    expect(html).toContain('href="/admin/sources"');
+    expect(html).toContain('href="/admin/operations/sources"');
     expect(html).toContain('href="/reports/daily/2026-12-10"');
     expect(html).toContain("复用历史答案");
   });

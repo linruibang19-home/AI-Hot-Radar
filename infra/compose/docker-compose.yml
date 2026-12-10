@@ -274,6 +274,7 @@ services:
       # in the container and never reaches a browser; mutations are made with
       # the operator's own credential, which the web tier does not hold.
       AHR_ADMIN_VIEWER_TOKEN: ${AHR_ADMIN_VIEWER_TOKEN:-local-development-viewer-token-do-not-deploy}
+      AHR_OPERATIONS_ACCESS_KEY: ${AHR_OPERATIONS_ACCESS_KEY:-}
     ports:
       - "3000:3000"
     depends_on:
