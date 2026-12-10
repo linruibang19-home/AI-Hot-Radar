@@ -516,8 +516,10 @@ async def run_generation_eval(
     import psycopg
 
     from ahr.config import get_settings
+    from ahr.rag.runtime_profile import runtime_profile
 
     questions = list(golden.questions)[: limit or len(golden.questions)]
+    profile = runtime_profile(embedder, reranker, llm)
     results: list[GenerationResult] = []
 
     for question in questions:
@@ -580,6 +582,7 @@ async def run_generation_eval(
             "variant": "generation",
             "llm": llm.model_name,
             "reranker": reranker.model_name if reranker else None,
+            "runtime_profile": profile.model_dump(),
             "support_threshold": SUPPORT_THRESHOLD,
             "questions": len(results),
             # Runs before 2026-09-24 answered from the whole corpus as of the

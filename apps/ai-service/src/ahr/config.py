@@ -49,6 +49,7 @@ class Settings(BaseSettings):
 
     app_env: str = "local"
     service_name: str = "ai-service"
+    internal_service_token: str = Field(default="", repr=False)
 
     database_url: str = "postgresql://ai_hot_radar:change-me@postgres:5432/ai_hot_radar"
     redis_url: str = "redis://redis:6379/0"

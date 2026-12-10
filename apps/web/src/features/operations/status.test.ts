@@ -5,6 +5,7 @@ import type { SourceObservation } from "./status";
 const profile = {
   release: "abc123",
   generator: "MiniMax-M4",
+  generationConfig: "model-config-1",
   prompt: "prompt-1",
   retrieval: "retrieval-1",
 };
@@ -15,6 +16,8 @@ describe("运维工作台状态", () => {
     expect(releaseVerdict(profile, profile, false).label).toBe("验收未通过");
     expect(releaseVerdict(profile, { ...profile, generator: "deepseek-v4-flash" }, true).label).toBe("待验收");
     expect(releaseVerdict(profile, { ...profile, retrieval: "retrieval-2" }, true).label).toBe("待验收");
+    expect(releaseVerdict(profile, { ...profile, release: "abc124" }, true).label).toBe("待验收");
+    expect(releaseVerdict(profile, { ...profile, generationConfig: "another-route" }, true).label).toBe("待验收");
   });
 
   it("requires complete fingerprints on both sides", () => {

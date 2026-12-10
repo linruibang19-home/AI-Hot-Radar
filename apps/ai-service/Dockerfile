@@ -27,6 +27,8 @@ RUN pip install --no-cache-dir ".[dev]"
 CMD ["python", "-m", "pytest", "tests", "-q"]
 
 FROM base AS runtime
+ARG AHR_BUILD_REVISION
+ENV AHR_BUILD_REVISION=${AHR_BUILD_REVISION}
 
 # Run as a non-root user: this service fetches untrusted remote content.
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app

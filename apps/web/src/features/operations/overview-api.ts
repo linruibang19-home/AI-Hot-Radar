@@ -1,4 +1,4 @@
-const API_BASE_URL = process.env.API_BASE_URL ?? "http://core-api:8080";
+import { readOperations } from "./admin-read";
 
 export const ragStatus = {
   ANSWERED: "已回答",
@@ -18,10 +18,6 @@ export type OverviewSnapshot = {
     cacheReplay: boolean;
   } | null;
 };
-
-export type OverviewResult =
-  | { state: "ready"; snapshot: OverviewSnapshot }
-  | { state: "forbidden" | "unavailable" };
 
 function record(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -57,24 +53,6 @@ function isSnapshot(value: unknown): value is OverviewSnapshot {
     ));
 }
 
-export async function fetchOperationsOverview(authorization: string | null): Promise<OverviewResult> {
-  if (!authorization?.startsWith("Bearer ") || !authorization.slice(7).trim()) {
-    return { state: "forbidden" };
-  }
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/v1/admin/operations/overview`, {
-      headers: { Authorization: authorization },
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(4000),
-    });
-    if (response.status === 401 || response.status === 403) return { state: "forbidden" };
-    if (response.ok) {
-      const snapshot: unknown = await response.json();
-      if (isSnapshot(snapshot)) return { state: "ready", snapshot };
-    }
-  } catch {
-    return { state: "unavailable" };
-  }
-  return { state: "unavailable" };
+export function fetchOperationsOverview(authorization: string | null) {
+  return readOperations("overview", authorization, isSnapshot);
 }

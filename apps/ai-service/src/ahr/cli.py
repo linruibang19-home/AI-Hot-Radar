@@ -653,6 +653,7 @@ def cmd_rag_eval(args: argparse.Namespace) -> int:
             if args.variant == "specialist-ab":
                 assert client is not None
                 from ahr.rag.eval.specialist_ab import run_specialist_ab
+                from ahr.rag.runtime_profile import runtime_profile
 
                 try:
                     reranker = build_reranker_from_env()
@@ -668,6 +669,9 @@ def cmd_rag_eval(args: argparse.Namespace) -> int:
                         top_n=args.rerank_top_n,
                     )
                 payload["config"]["corpus_snapshot"] = snapshot
+                payload["config"]["runtime_profile"] = runtime_profile(
+                    client, reranker, None
+                ).model_dump()
                 if args.output:
                     Path(args.output).write_text(
                         json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -712,6 +716,8 @@ def cmd_rag_eval(args: argparse.Namespace) -> int:
                         },
                     )
             elif args.variant in ("b4-rerank", "b7-temporal-fit", "b9-dimensions"):
+                from ahr.rag.runtime_profile import runtime_profile
+
                 assert client is not None
                 try:
                     reranker = build_reranker_from_env()
@@ -757,6 +763,11 @@ def cmd_rag_eval(args: argparse.Namespace) -> int:
                             "rerank_top_n": args.rerank_top_n,
                             "rerank_candidates": args.rerank_candidates,
                             "fusion_weights": _parse_weights(args.weights) or "default",
+                            "runtime_profile": (
+                                runtime_profile(client, reranker, None).model_dump()
+                                if planner_llm is None
+                                else None
+                            ),
                         },
                     )
                     report.config["rerank_usage"] = {

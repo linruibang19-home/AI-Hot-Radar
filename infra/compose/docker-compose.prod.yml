@@ -159,6 +159,7 @@ services:
     image: ${IMAGE_REPO:-ghcr.io/linruibang19-home/ai-hot-radar}/ai-service:${IMAGE_TAG:-latest}
     environment:
       APP_ENV: production
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN must be set}
       REDIS_URL: redis://redis:6379/0
       CRAWLER_USER_AGENT: ${CRAWLER_USER_AGENT:-AIHotRadarBot/1.0 (+https://kuritian.online/bot)}
       # A ceiling on what this deployment spends per day, counted from

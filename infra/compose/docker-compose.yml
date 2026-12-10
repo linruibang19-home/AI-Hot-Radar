@@ -121,6 +121,7 @@ services:
       dockerfile: Dockerfile
     environment:
       APP_ENV: ${APP_ENV:-local}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-change-me}
       # The public quota (AHR-API-500 §4: 3/min, 20/day) defends against a
       # crawler on an unauthenticated endpoint. A local stack has no such
       # exposure, and everything behind the Docker gateway shares one bucket —

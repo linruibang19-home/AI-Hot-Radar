@@ -26,28 +26,60 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ahr.processing.llm import LlmUnavailableError
+from ahr.config import get_settings
+from ahr.processing.llm import LlmClient, LlmUnavailableError
 from ahr.processing.llm import build_client_from_env as build_llm
 from ahr.rag.answer import Answer
-from ahr.rag.embeddings import EmbeddingUnavailableError
+from ahr.rag.embeddings import EmbeddingClient, EmbeddingUnavailableError
 from ahr.rag.embeddings import build_client_from_env as build_embedder
 from ahr.rag.ratelimit import caller_id, check, get_client
-from ahr.rag.rerank import RerankUnavailableError
+from ahr.rag.rerank import RerankClient, RerankUnavailableError
 from ahr.rag.rerank import build_client_from_env as build_reranker
+from ahr.rag.runtime_profile import RagProfile, runtime_profile
 from ahr.rag.service import answer_question
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/rag", tags=["rag"])
+profile_router = APIRouter(prefix="/internal/v1/rag")
+
+
+@profile_router.get("/profile", include_in_schema=False)
+def read_profile(
+    response: Response, authorization: Annotated[str | None, Header()] = None
+) -> RagProfile:
+    """Startup and request configuration only. No provider probe or completion."""
+    token = get_settings().internal_service_token
+    if not token or not secrets.compare_digest(
+        (authorization or "").encode(), f"Bearer {token}".encode()
+    ):
+        raise HTTPException(status_code=401, detail="internal authorization required")
+
+    response.headers["Cache-Control"] = "no-store"
+    llm: LlmClient | None
+    embedder: EmbeddingClient | None
+    reranker: RerankClient | None
+    try:
+        llm = build_llm()
+    except LlmUnavailableError:
+        llm = None
+    try:
+        embedder = build_embedder()
+        reranker = build_reranker()
+    except (EmbeddingUnavailableError, RerankUnavailableError, ValueError):
+        embedder, reranker = None, None
+    return runtime_profile(embedder, reranker, llm)
+
 
 MAX_QUESTION_CHARS = 300
 

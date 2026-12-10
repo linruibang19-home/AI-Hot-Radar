@@ -3,16 +3,24 @@ export type Tone = "healthy" | "warning" | "danger" | "neutral";
 export type ModelProfile = {
   release: string | null;
   generator: string | null;
+  generationConfig: string | null;
   prompt: string | null;
   retrieval: string | null;
 };
 
-const profileFields = ["release", "generator", "prompt", "retrieval"] as const;
+export const profileFields = ["release", "generator", "generationConfig", "prompt", "retrieval"] as const;
+
+export function compareProfiles(current: ModelProfile, evaluated: ModelProfile) {
+  return profileFields.map((field) => ({
+    field,
+    current: current[field],
+    evaluated: evaluated[field],
+    matches: Boolean(current[field]?.trim()) && current[field] === evaluated[field],
+  }));
+}
 
 export function releaseVerdict(current: ModelProfile, evaluated: ModelProfile, passed: boolean) {
-  const exactMatch = profileFields.every((field) =>
-    Boolean(current[field]) && current[field] === evaluated[field]
-  );
+  const exactMatch = compareProfiles(current, evaluated).every(({ matches }) => matches);
   if (!exactMatch) return { label: "待验收", tone: "neutral" } as const;
   return passed
     ? { label: "验收通过", tone: "healthy" } as const

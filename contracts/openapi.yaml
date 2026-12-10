@@ -171,6 +171,20 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SubscriptionResponse'}
         '400': {$ref: '#/components/responses/Problem'}
+  /admin/operations/rag-profile:
+    get:
+      operationId: getRagAcceptanceProfile
+      security: [{adminBearer: []}]
+      responses:
+        '200':
+          description: Main RAG configuration reported by the running AI Service
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RagAcceptanceProfile'}
+        '401':
+          description: Bearer credential missing or invalid
+        '503':
+          description: AI Service profile could not be read
   /admin/operations/overview:
     get:
       operationId: getOperationsOverview
@@ -228,6 +242,15 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    RagAcceptanceProfile:
+      type: object
+      required: [release, generator, generationConfig, prompt, retrieval]
+      properties:
+        release: {type: [string, 'null'], pattern: '^[0-9a-f]{40}$'}
+        generator: {type: [string, 'null']}
+        generationConfig: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
+        prompt: {type: [string, 'null']}
+        retrieval: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
     OperationsOverview:
       type: object
       required: [asOf, crawl, dailyReport, rag]

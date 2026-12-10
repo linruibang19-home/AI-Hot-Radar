@@ -198,6 +198,23 @@
 }
 
 .ops-profile dd { margin-top: 2px; font-weight: 650; overflow-wrap: anywhere; }
+.ops-profile-table {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+}
+.ops-profile-table th, .ops-profile-table td {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  text-align: start;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.ops-profile-table th:first-child { width: 21%; }
+.ops-profile-table th:last-child { width: 16%; }
+.ops-profile-table thead { color: var(--muted); }
 .ops-workbench :target { scroll-margin: 14px; }
 .ops-filter {
   position: absolute;

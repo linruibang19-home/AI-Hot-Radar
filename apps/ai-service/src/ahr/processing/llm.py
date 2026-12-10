@@ -468,6 +468,18 @@ class LlmClient:
         return self._config.model
 
     @property
+    def generation_route(self) -> tuple[str, dict[str, str | int | float | None]]:
+        """Configuration of the primary route, without its credential."""
+        return self._config.base_url, {
+            "protocol": self._config.protocol.value,
+            "temperature": self._config.temperature,
+            "connect_timeout": self._config.connect_timeout,
+            "read_timeout": self._config.read_timeout,
+            "max_attempts": self._config.max_attempts,
+            "total_timeout": self._config.total_timeout,
+        }
+
+    @property
     def model_config_version(self) -> int | None:
         return self._config.model_config_version
 

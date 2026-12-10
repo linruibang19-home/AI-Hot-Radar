@@ -7,17 +7,13 @@ export const previewAsOf = "2026-12-10T23:55:00+08:00";
 export const deployment: ModelProfile = {
   release: "bdb6f4e",
   generator: "MiniMax-M4",
+  generationConfig: null,
   prompt: null,
   retrieval: null,
 };
 
 export const historicalEvaluation = {
-  profile: {
-    release: null,
-    generator: evaluation.release.snapshot.generationModel,
-    prompt: null,
-    retrieval: null,
-  } satisfies ModelProfile,
+  profile: evaluation.release.profile,
   passed: historicalReleasePassed,
   questions: evaluation.goldenQuestions,
   cutoff: evaluation.release.snapshot.cutoff.split("T")[0],
