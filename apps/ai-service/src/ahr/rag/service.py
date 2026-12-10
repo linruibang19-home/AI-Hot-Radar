@@ -89,6 +89,7 @@ from ahr.rag.model_brief import (
     CAPABILITY_SYSTEM_PROMPT,
     COMPOSITE_BRIEF_VERSION,
     brief_queries,
+    capability_for_extraction,
     load_publishers,
     prepare_evidence,
     render_brief,
@@ -1935,7 +1936,8 @@ async def _answer_model_brief(
         if corpus_cutoff is not None:
             capability_window = bound_to_cutoff(capability_window, corpus_cutoff)
         started = time.monotonic()
-        by_model = named_capability_search(connection, models=models, window=capability_window)
+        names = list(dict.fromkeys(name for item in releases for name in item.names))
+        by_model = named_capability_search(connection, models=names, window=capability_window)
         ids = list(dict.fromkeys(chunk for matches in by_model.values() for chunk in matches))
         candidates = load_evidence(connection, ids, limit=len(ids))
         publishers.update(
@@ -1952,6 +1954,7 @@ async def _answer_model_brief(
         )
         selected = select_named_capabilities(by_model, candidates, releases, publishers)
         evidence = prepare_evidence(release_evidence.passages, selected, window)
+        extraction = capability_for_extraction(releases, evidence, publishers)
         elapsed = int((time.monotonic() - started) * 1000)
         metrics["retrieval_ms"] += elapsed
         metrics["stages_ms"]["capability_retrieval"] = elapsed
@@ -1959,9 +1962,10 @@ async def _answer_model_brief(
             "models": models,
             "unique_candidates": len(ids),
             "evidence": len(evidence.capabilities),
+            "extraction_evidence": len(extraction.capabilities),
         }
         trace.record_final([item for item in candidates if item.chunk_id not in trace.candidates])
-        if evidence.capabilities:
+        if extraction.capabilities:
             started = time.monotonic()
             try:
                 with standby_for(standby):
@@ -1969,9 +1973,9 @@ async def _answer_model_brief(
                         system_prompt=CAPABILITY_SYSTEM_PROMPT,
                         user_prompt=(
                             "已核实型号："
-                            + json.dumps(models, ensure_ascii=False)
+                            + json.dumps([item.names for item in releases], ensure_ascii=False)
                             + "\n"
-                            + evidence.prompt(queries[1], plan, capabilities_only=True)
+                            + extraction.prompt(queries[1], plan, capabilities_only=True)
                         ),
                         json_mode=True,
                     )

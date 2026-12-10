@@ -46,6 +46,7 @@ def day(number: int) -> datetime:
 # passages are synthetic controls, including all evaluation scores below.
 OPUS = "Claude Opus 4.5"
 GEMINI = "Gemini 3 Pro"
+CRASHTRAL = "Mistral Crash Dynamics"
 GOOGLE_URL = "https://blog.google/products-and-platforms/products/gemini/gemini-3/"
 PAGES = {
     "opus": Page(
@@ -314,7 +315,11 @@ async def replay(
         Mock(
             side_effect=lambda _, *, models, window: {
                 model: (
-                    ["repost", "other_variant", "vendor", "lab"] if model == GEMINI else ["lab"]
+                    ["repost", "other_variant", "vendor", "lab"]
+                    if model == GEMINI
+                    else ["crashtral_capability"]
+                    if model == "Crashtral"
+                    else ["lab"]
                 )
                 for model in models
             },
@@ -436,6 +441,66 @@ async def test_official_sentence_is_retained_when_assessment_draft_is_empty(
     assert "厂商自报 · Gemini 3 Pro achieves 80%" in answer.answer_markdown
     assert "独立评测 ·" not in answer.answer_markdown
     assert any(c.canonical_url == PAGES["vendor"].url for c in answer.citations)
+
+
+@pytest.mark.parametrize("proposed_model", ["Crashtral", CRASHTRAL, None])
+async def test_official_preview_keeps_full_name_and_skips_unneeded_generation(
+    monkeypatch: pytest.MonkeyPatch, proposed_model: str | None
+) -> None:
+    url = "https://mistral.ai/news/mistral-crash-dynamics"
+    monkeypatch.setitem(
+        PAGES,
+        "crashtral",
+        Page(
+            "Mistral AI",
+            day(24),
+            "Today we're announcing Mistral Crash Dynamics, aka Crashtral, our first physics "
+            "foundation model. Crashtral is available as an early preview. "
+            "Weights will be released later.\nCrashtral is available as an early preview.",
+            url,
+        ),
+    )
+    monkeypatch.setitem(
+        PAGES,
+        "crashtral_capability",
+        Page(
+            "Mistral AI",
+            day(24),
+            "Crashtral predicts structural deformation in seconds and supports crash simulations.",
+            url,
+            content_type="research",
+        ),
+    )
+    excluded = tuple(RELEASES)
+    if proposed_model:
+        monkeypatch.setitem(RELEASES, "crashtral", proposed_model)
+    answer, _, generator = await replay(monkeypatch, excluded=excluded)
+
+    assert not answer.refused
+    assert generator.await_count == 1
+    assert service.named_capability_search.call_args.kwargs["models"] == [CRASHTRAL, "Crashtral"]
+    assert answer.answer_markdown.count("发布于") == 1
+    assert f"**{CRASHTRAL}** · 发布于 2025-11-24（预览" in answer.answer_markdown
+    assert "厂商自报 · Crashtral predicts" in answer.answer_markdown
+    assert f"{CRASHTRAL} 缺少独立评测原文。" in answer.limitations
+    assert {c.canonical_url for c in answer.citations} == {url}
+
+
+async def test_alias_in_prospective_announcement_cannot_supply_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        PAGES,
+        "future_alias",
+        Page(
+            "Vendor F",
+            day(24),
+            "Today we're announcing New Model, aka Model F, will be released next month.",
+            "https://example.test/future-alias",
+        ),
+    )
+    answer, _, _ = await replay(monkeypatch, excluded=tuple(RELEASES))
+    assert answer.refused and not answer.citations
 
 
 async def test_without_valid_release_refuses_even_with_benchmarks(
