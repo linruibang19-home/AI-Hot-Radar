@@ -158,6 +158,41 @@ test("appends the final answer and keeps the conversation for follow-ups", async
   await expect(page.getByRole("status")).toHaveText("已提交，等待响应");
 });
 
+test("offers a retry for a generation failure and keeps the resolved dates", async ({ page }) => {
+  const question = "今日 AI 前沿动态";
+  const input = page.getByRole("textbox", { name: "问题" });
+  await input.fill(question);
+  await page.getByRole("button", { name: "提问", exact: true }).click();
+  const failed = answer(question, "failed-thread", {
+    refused: true,
+    refusalReason: "生成服务暂时不可用，请重试。",
+    answerMarkdown: "",
+    metrics: { refusal_cause: "generation_unavailable" },
+    plan: {
+      freshness_required: true,
+      time_range: { calendar: {
+        from: "2026-12-10", to: "2026-12-10", text: "2026-12-10", wholeDays: true,
+      } },
+    },
+  });
+  await page.evaluate((data) => {
+    window.asks[0].stream.enqueue(Uint8Array.from(data));
+    window.asks[0].stream.close();
+  }, failed);
+  await expect(page.getByRole("alert")).toHaveText("生成服务暂时不可用，请重试");
+  await expect(page.locator(".ask-refusal")).toHaveCount(0);
+  await expect(input).toHaveValue(question);
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  expect(await page.evaluate(() => window.asks[1].body)).toEqual({
+    question, timeFrom: "2026-12-10", timeTo: "2026-12-10",
+  });
+  await page.evaluate((data) => {
+    window.asks[1].stream.enqueue(Uint8Array.from(data));
+    window.asks[1].stream.close();
+  }, answer(question, "good-thread"));
+  await expect(page.locator(".ask-body")).toHaveText(`已回答 ${question}`);
+});
+
 for (const width of [1440, 1920]) {
   test(`${width}px 桌面长回答、固定输入区和引用面板`, async ({ page }, info) => {
     const viewport = { width, height: 900 };

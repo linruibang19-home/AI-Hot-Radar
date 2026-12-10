@@ -157,14 +157,20 @@ class LlmUnavailableError(RuntimeError):
     when the model is down (AHR-ROADMAP-800 M2 acceptance).
     """
 
+    def __init__(self, message: str, *, reason: str = "provider_unavailable") -> None:
+        super().__init__(message)
+        self.reason = reason
+
 
 class StandbyDeferredError(LlmUnavailableError):
     """The generation may retry later without spending paid standby capacity."""
 
 
 class _ProviderFailure(LlmUnavailableError):
-    def __init__(self, message: str, *, cooldown: int = 0) -> None:
-        super().__init__(message)
+    def __init__(
+        self, message: str, *, cooldown: int = 0, reason: str = "provider_unavailable"
+    ) -> None:
+        super().__init__(message, reason=reason)
         self.cooldown = cooldown
 
 
@@ -307,6 +313,7 @@ def _response_failure(response: httpx.Response, *, minimax: bool, stream: bool) 
     message = _http_error(response.status_code, stream=stream)
     return _ProviderFailure(
         f"{message} (code {code})" if code is not None else message,
+        reason=f"http_{response.status_code}",
         cooldown=_cooldown(
             status=response.status_code,
             code=code,
@@ -320,6 +327,7 @@ def _protocol_failure(exc: ProtocolError, *, minimax: bool) -> _ProviderFailure:
     return _ProviderFailure(
         f"{exc} (code {code})" if code is not None else str(exc),
         cooldown=_cooldown(code=code),
+        reason=f"provider_{code}" if code is not None else exc.reason,
     )
 
 
@@ -589,7 +597,7 @@ class LlmClient:
             raise _protocol_failure(exc, minimax=request.strict) from None
         except (httpx.HTTPError, TimeoutError):
             raise _ProviderFailure(
-                "generation stream network request failed", cooldown=30
+                "generation stream network request failed", cooldown=30, reason="network_error"
             ) from None
         finally:
             usage.add(wire.usage, elapsed_ms=int((time.monotonic() - started) * 1000))

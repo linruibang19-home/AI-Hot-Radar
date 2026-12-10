@@ -337,3 +337,27 @@ def test_chinese_numerals_count_as_numbers(question: str, days: int) -> None:
     window = resolve_time_range(question, ASKED_AT)
     assert window is not None
     assert window.end - window.start == timedelta(days=days)
+
+
+@pytest.mark.parametrize(
+    "question", ["今日AI前沿动态", "今天 AI 圈发生了什么", "今天有哪些 AI 新闻？"]
+)
+def test_daily_brief_routes_paraphrases_to_publication_time(question: str) -> None:
+    planned = plan(question, asked_at=ASKED_AT)
+    assert planned.question == question
+    assert planned.query_type == "recent_updates" and planned.freshness_required
+    assert planned.time_range and planned.time_range.basis == "published_time"
+    assert (planned.time_range.start.isoformat(), planned.time_range.end.isoformat()) == (
+        "2026-08-03T00:00:00+08:00",
+        "2026-08-04T00:00:00+08:00",
+    )
+
+    day = ASKED_AT.date() - timedelta(days=1)
+    overridden = plan(question, asked_at=ASKED_AT, window_override=(day, day))
+    assert overridden.time_range and overridden.time_range.basis == "published_time"
+    assert overridden.time_range.calendar()["from"] == day.isoformat()
+
+
+def test_daily_brief_leaves_specific_model_or_version_question_on_existing_path() -> None:
+    planned = plan("今天有哪些 OpenAI Java SDK v4.119.0 的变化？", asked_at=ASKED_AT)
+    assert planned.time_range and planned.time_range.basis == "either"

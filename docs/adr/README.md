@@ -52,6 +52,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | 多厂商模型发布和能力证据分开检索 | [0054](0054-separate-model-releases-and-capability-evidence.md) |
 
 | 在截断前保留官方模型公告 | [0055](0055-reserve-official-model-announcements.md) |
+| 当日资讯简报和生成故障 | [0056](0056-daily-brief-evidence-and-generation-failures.md) |
 
 ## 维护规则
 

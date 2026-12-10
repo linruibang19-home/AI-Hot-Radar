@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
-from ahr.processing.llm import StandbyDeferredError, TokenUsage
+from ahr.processing.llm import LlmUnavailableError, StandbyDeferredError, TokenUsage
 from ahr.rag import conversation, service
 from ahr.rag.conversation import Turn, resolve_entity_followup
 from ahr.rag.planner import range_from_dates
@@ -254,6 +254,44 @@ async def test_ambiguous_reference_clarifies_and_then_resumes_the_time_scope(rep
     assert refused.metrics["channels"]["dense"] == 1  # Java has a release in the same week.
     assert refused.metrics["fused"] == 0
     llm.summarize.assert_not_awaited()
+
+
+async def test_generation_failure_retains_request_and_stays_out_of_context(replay) -> None:
+    _, _, turns = replay
+    llm = _model(JAVA)
+    llm.summarize.side_effect = LlmUnavailableError("truncated response", reason="max_tokens")
+    question = "前者有哪些新变化？"
+    window = (date(2026, 12, 5), date(2026, 12, 5))
+    result = await _ask(question, llm, persist=True, window_override=window)
+
+    assert result.question == question and result.conversation_id == THREAD
+    assert result.rewritten_question and JAVA.name in result.rewritten_question
+    assert result.plan and result.plan.time_range == range_from_dates(*window)
+    assert result.refused and not result.citations and not result.answer_markdown
+    assert result.metrics["refusal_cause"] == "generation_unavailable"
+    assert result.metrics["generation_failure"] == {"stage": "generate", "reason": "max_tokens"}
+    assert result.metrics["total_ms"] >= result.metrics["stages_ms"]["generate"]
+    assert turns == [FIRST]
+    service._persist.assert_called_once_with(replay[0], result)  # type: ignore[attr-defined]
+
+
+async def test_daily_brief_does_not_inherit_the_previous_subject(
+    replay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, cache, _ = replay
+    rewrite = AsyncMock(side_effect=AssertionError("a complete daily brief needs no rewrite"))
+    monkeypatch.setattr(service, "rewrite", rewrite)
+    release_day = date(2026, 12, 5)
+    question = "今日 AI 前沿动态"
+    result = await _ask(
+        question, _model(JAVA), persist=False, window_override=(release_day, release_day)
+    )
+    assert not result.refused and result.question == question and not result.rewritten_question
+    assert (
+        result.plan and result.plan.time_range and result.plan.time_range.basis == "published_time"
+    )
+    assert cache.await_args.kwargs["followup_entity_id"] is None
+    rewrite.assert_not_awaited()
 
 
 async def test_explicit_date_override_refuses_even_with_the_other_entity_in_range(replay) -> None:
