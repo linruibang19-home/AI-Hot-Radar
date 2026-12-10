@@ -188,7 +188,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ops-workbench .ops-profile {
+.ops-surface .ops-profile {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
@@ -225,16 +225,20 @@
 }
 
 .ops-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
-.ops-filters label {
+.ops-filters :is(label, a) {
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 5px;
   cursor: pointer;
   font-size: 13px;
   font-weight: 650;
+  color: var(--ink);
+  text-decoration: none;
 }
 
-.ops-filters label span { margin-left: 2px; font-variant-numeric: tabular-nums; }
+.ops-filters :is(label, a) span { margin-left: 2px; font-variant-numeric: tabular-nums; }
+.ops-filters a:hover { border-color: var(--accent); }
+.ops-filters a[aria-current="page"],
 #ops-filter-attention:checked ~ .ops-filters label[for="ops-filter-attention"],
 #ops-filter-all:checked ~ .ops-filters label[for="ops-filter-all"],
 #ops-filter-paused:checked ~ .ops-filters label[for="ops-filter-paused"] {
@@ -281,6 +285,10 @@
 .ops-source-name span { display: block; }
 .ops-source-name span, .ops-source-config, .ops-source-time { color: var(--muted); font-size: 13px; }
 .ops-source-detail { padding: 0 12px 14px; }
+.ops-source-detail code { overflow-wrap: anywhere; }
+.ops-source-health summary {
+  grid-template-columns: minmax(0, 1fr) 112px 116px 10px;
+}
 
 @media (max-width: 860px) {
   .ops-workbench { grid-template-columns: 168px minmax(0, 1fr); }
@@ -290,6 +298,8 @@
   .ops-source-time { grid-column: 2; grid-row: 2; }
   .ops-source-config { grid-column: 1; grid-row: 2; }
   .ops-source-list summary::after { grid-column: 3; grid-row: 1; }
+  .ops-source-health summary { grid-template-columns: minmax(0, 1fr) max-content 10px; }
+  .ops-source-health .ops-source-time { grid-column: 1 / 3; }
 }
 
 @media (max-width: 600px) {
@@ -308,5 +318,5 @@
   .ops-panel { padding: 16px 12px; }
   .ops-actions > a { grid-template-columns: minmax(0, 1fr) max-content; }
   .ops-actions > a > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
-  .ops-workbench .ops-profile { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-surface .ops-profile { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

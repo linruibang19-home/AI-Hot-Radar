@@ -18,7 +18,7 @@ export function isCount(value: unknown): value is number {
 }
 
 export async function readOperations<T>(
-  view: "overview" | "rag-profile" | "models",
+  view: "overview" | "rag-profile" | "models" | "sources",
   authorization: string | null,
   validate: (value: unknown) => value is T,
 ): Promise<AdminRead<T>> {
