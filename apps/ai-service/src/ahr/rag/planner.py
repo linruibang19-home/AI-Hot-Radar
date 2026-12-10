@@ -360,6 +360,10 @@ _DAILY_BRIEF = re.compile(
 )
 
 
+def is_daily_brief(question: str) -> bool:
+    return bool(_DAILY_BRIEF.fullmatch(re.sub(r"\s+", "", question).rstrip("？?。")))
+
+
 def classify(question: str) -> QueryType:
     for pattern, query_type in _TYPE_PATTERNS:
         if pattern.search(question):
@@ -418,7 +422,7 @@ def plan(
     if moment.tzinfo is None:
         raise ValueError("asked_at must be timezone-aware")
 
-    daily_brief = bool(_DAILY_BRIEF.fullmatch(re.sub(r"\s+", "", question).rstrip("？?。")))
+    daily_brief = is_daily_brief(question)
     query_type = "recent_updates" if daily_brief else classify(question)
     time_range = resolve_time_range(
         time_question if time_question is not None else question, moment

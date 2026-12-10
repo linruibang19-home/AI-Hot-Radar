@@ -102,6 +102,7 @@ from ahr.rag.planner import (
     DISPLAY_TIMEZONE,
     RetrievalPlan,
     TimeRange,
+    is_daily_brief,
     plan_from_dict,
     range_from_dates,
 )
@@ -1140,7 +1141,10 @@ async def answer_question(
         if conversation_id:
             turns = await turns_for(connection, conversation_id)
             inherited_window = _latest_window(turns)
-            followup = resolve_entity_followup(connection, question, turns)
+            daily_request = is_daily_brief(question)
+            followup = (
+                None if daily_request else resolve_entity_followup(connection, question, turns)
+            )
             if followup and followup.clarification:
                 result = Answer(
                     question=asked,
@@ -1161,11 +1165,12 @@ async def answer_question(
                     _persist(connection, result)
                     await _extend_thread(result, turns, conversation_id)
                 return result
+            standalone = question
             if followup and followup.entity:
                 standalone = followup.question
                 followup_entity_id = followup.entity.entity_id
                 required_release_version = followup.release_version
-            else:
+            elif not daily_request:
                 standalone, _ = await rewrite(llm, question, turns)
             if standalone != question:
                 rewritten = standalone

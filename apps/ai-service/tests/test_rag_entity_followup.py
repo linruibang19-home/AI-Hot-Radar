@@ -275,6 +275,25 @@ async def test_generation_failure_retains_request_and_stays_out_of_context(repla
     service._persist.assert_called_once_with(replay[0], result)  # type: ignore[attr-defined]
 
 
+async def test_daily_brief_does_not_inherit_the_previous_subject(
+    replay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, cache, _ = replay
+    rewrite = AsyncMock(side_effect=AssertionError("a complete daily brief needs no rewrite"))
+    monkeypatch.setattr(service, "rewrite", rewrite)
+    release_day = date(2026, 12, 5)
+    question = "今日 AI 前沿动态"
+    result = await _ask(
+        question, _model(JAVA), persist=False, window_override=(release_day, release_day)
+    )
+    assert not result.refused and result.question == question and not result.rewritten_question
+    assert (
+        result.plan and result.plan.time_range and result.plan.time_range.basis == "published_time"
+    )
+    assert cache.await_args.kwargs["followup_entity_id"] is None
+    rewrite.assert_not_awaited()
+
+
 async def test_explicit_date_override_refuses_even_with_the_other_entity_in_range(replay) -> None:
     llm = _model(None)
     result = await _ask(
