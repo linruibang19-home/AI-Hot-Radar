@@ -1,5 +1,6 @@
 package com.aihotradar.coreapi.admin;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -22,9 +23,10 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class OperationsOverviewControllerTest {
     private static final String PATH = "/api/v1/admin/operations/overview";
     private final OperationsOverviewRepository overview = mock(OperationsOverviewRepository.class);
+    private final BackupOverviewStatus backup = mock(BackupOverviewStatus.class);
     private final AdminTokens tokens = mock(AdminTokens.class);
     private final MockMvc mvc =
-            MockMvcBuilders.standaloneSetup(new OperationsOverviewController(overview))
+            MockMvcBuilders.standaloneSetup(new OperationsOverviewController(overview, backup))
                     .addFilters(new AdminAuthFilter(tokens, mock(AdminAudit.class)))
                     .setMessageConverters(
                             new MappingJackson2HttpMessageConverter(
@@ -37,6 +39,7 @@ class OperationsOverviewControllerTest {
     void missing_bearer_cannot_read_the_snapshot() throws Exception {
         mvc.perform(get(PATH)).andExpect(status().isUnauthorized());
         verifyNoInteractions(overview);
+        verifyNoInteractions(backup);
     }
 
     @Test
@@ -57,6 +60,17 @@ class OperationsOverviewControllerTest {
                 .andExpect(jsonPath("$.asOf").value("2026-12-11T07:00:00Z"))
                 .andExpect(jsonPath("$.crawl.succeeded").value(0))
                 .andExpect(jsonPath("$.dailyReport").isEmpty())
-                .andExpect(jsonPath("$.rag").isEmpty());
+                .andExpect(jsonPath("$.rag").isEmpty())
+                .andExpect(jsonPath("$.backup").isEmpty());
+
+        when(backup.read(any())).thenReturn(
+                new BackupOverviewStatus.Backup(
+                        OffsetDateTime.parse("2026-12-10T15:58:49Z"), BackupOverviewStatus.ChecksumStatus.PASSED));
+        mvc.perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer viewer-example"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.backup.backupAt").value("2026-12-10T15:58:49Z"))
+                .andExpect(jsonPath("$.backup.checksumStatus").value("PASSED"))
+                .andExpect(jsonPath("$.backup.path").doesNotExist())
+                .andExpect(jsonPath("$.backup.sha256").doesNotExist());
     }
 }

@@ -337,6 +337,13 @@ components:
             model: {type: [string, 'null']}
             completedAt: {type: string, format: date-time}
             cacheReplay: {type: boolean}
+        backup:
+          type: [object, 'null']
+          description: Latest backup observation, omitted by older releases and null when unavailable or stale
+          required: [backupAt, checksumStatus]
+          properties:
+            backupAt: {type: [string, 'null'], format: date-time}
+            checksumStatus: {enum: [PASSED, FAILED, UNVERIFIED]}
     SourceOperations:
       type: object
       required: [asOf, sources]
