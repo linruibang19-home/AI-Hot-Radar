@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { OperationsFrame } from "@/features/operations/OperationsFrame";
-import { readOperationsAuthorization } from "@/features/operations/session";
 import { Stats } from "@/features/operations/Stats";
 import { fetchModelOperations, routeLabels } from "@/features/operations/model-operations-api";
 import type { ModelOperations } from "@/features/operations/model-operations-api";
@@ -20,19 +19,14 @@ function duration(milliseconds: number | null) {
 }
 
 function ModelSnapshot({ snapshot }: { snapshot: ModelOperations }) {
-  const { primaryModel, standbyModel, standbyDailyLimit, generated, cached, latency, windowDays } = snapshot;
+  const { primaryModel, standbyModel, generated, cached, latency, windowDays } = snapshot;
   const verdict = latencyVerdict(
     latency.p95Ms === null ? null : latency.p95Ms / 1000,
     latency.samples,
     latency.minimumSamples,
     latency.sloP95Ms / 1000,
   );
-  let standbyNote = "当前主用生成配置未读到";
-  if (standbyModel && standbyDailyLimit !== null) {
-    standbyNote = `问答备用上限每日 ${standbyDailyLimit} 次`;
-  } else if (primaryModel) {
-    standbyNote = "当前生成配置未启用备用模型";
-  }
+  const standbyNote = standbyModel ? "已配置备用模型" : primaryModel ? "未配置备用模型" : "生成配置待确认";
 
   return (
     <>
@@ -74,9 +68,9 @@ function ModelSnapshot({ snapshot }: { snapshot: ModelOperations }) {
 }
 
 export default async function ModelOperationsPage() {
-  const result = await fetchModelOperations(await readOperationsAuthorization());
+  const result = await fetchModelOperations();
   return (
-    <OperationsFrame page="models" forbidden={result.state === "forbidden"}>
+    <OperationsFrame page="models">
       <header className="ops-header">
         <h1 id="operations-page-title">模型运行</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}

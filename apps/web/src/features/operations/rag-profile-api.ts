@@ -1,4 +1,4 @@
-import { isRecord, readOperations } from "./admin-read";
+import { isRecord, operationsReader } from "./admin-read";
 import type { ModelProfile } from "./status";
 
 const fields = {
@@ -17,6 +17,4 @@ function isProfile(value: unknown): value is ModelProfile {
   });
 }
 
-export function fetchRagProfile(authorization: string | null) {
-  return readOperations("rag-profile", authorization, isProfile);
-}
+export const fetchRagProfile = operationsReader("rag-profile", isProfile);

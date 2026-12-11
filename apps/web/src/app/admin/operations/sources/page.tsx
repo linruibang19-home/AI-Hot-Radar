@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { OperationsFrame } from "@/features/operations/OperationsFrame";
-import { readOperationsAuthorization } from "@/features/operations/session";
 import { fetchSourceOperations, runtimeLabels } from "@/features/operations/source-operations-api";
 import type { SourceObservation, SourceOperations } from "@/features/operations/source-operations-api";
 import { formatShortDateTime } from "@/lib/datetime";
@@ -36,12 +35,8 @@ function pollLabel(run: SourceObservation["latestRun"]) {
   return "轮询完成";
 }
 
-function setting(enabled: boolean) {
-  return enabled ? "启用" : "暂停";
-}
-
 function SourceRow({ source }: { source: SourceObservation }) {
-  const { latestRun, fulltext24h, lastSuccessAt, operatorEnabled } = source;
+  const { latestRun, fulltext24h, lastSuccessAt } = source;
   const runtime = runtimeLabels[source.runtimeState];
   const badge = source.effectiveEnabled ? runtime : { label: "已暂停", tone: "neutral" };
   return (
@@ -52,20 +47,10 @@ function SourceRow({ source }: { source: SourceObservation }) {
         <span className="ops-source-time">{pollLabel(latestRun)}</span>
       </summary>
       <div className="ops-source-detail">
-        <dl className="ops-profile">
-          <div><dt>登记配置</dt><dd>{setting(source.configuredEnabled)}</dd></div>
-          <div><dt>运维覆盖</dt><dd>{operatorEnabled === null ? "跟随登记" : setting(operatorEnabled)}</dd></div>
-          <div><dt>实际启停</dt><dd>{setting(source.effectiveEnabled)}</dd></div>
-          <div><dt>记录的运行状态</dt><dd>{runtime.label}</dd></div>
-          <div><dt>采集方式</dt><dd>{source.profile}</dd></div>
-          <div><dt>最近成功</dt><dd>{lastSuccessAt ? <Clock value={lastSuccessAt} /> : "—"}</dd></div>
-        </dl>
+        <p>最近成功 · {lastSuccessAt ? <Clock value={lastSuccessAt} /> : "暂无记录"}</p>
         {latestRun && (
           <>
-            <p>最近已结束的调度轮询 · <Clock value={latestRun.finishedAt} />
-              {latestRun.httpStatus !== null && ` · HTTP ${latestRun.httpStatus}`}
-              {latestRun.errorCode && <> · <code>{latestRun.errorCode}</code></>}
-            </p>
+            <p>最近已结束的调度轮询 · <Clock value={latestRun.finishedAt} /></p>
             {latestRun.status === "SUCCESS" && (
               <dl className="ops-profile">
                 <div><dt>发现</dt><dd>{latestRun.discovered}</dd></div>
@@ -121,9 +106,9 @@ export default async function SourceOperationsPage(
 ) {
   const { view } = await searchParams;
   const current = view === "all" || view === "paused" ? view : "attention";
-  const result = await fetchSourceOperations(await readOperationsAuthorization());
+  const result = await fetchSourceOperations();
   return (
-    <OperationsFrame page="sources" forbidden={result.state === "forbidden"}>
+    <OperationsFrame page="sources">
       <header className="ops-header">
         <h1 id="operations-page-title">信源健康</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}

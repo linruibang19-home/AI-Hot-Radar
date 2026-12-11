@@ -3,9 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchOperationsOverview } from "@/features/operations/overview-api";
 import OperationsOverviewPage from "./page";
 
-vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ Authorization: "Bearer viewer-example" }),
-}));
 vi.mock("@/features/operations/overview-api", async (original) => ({
   ...await original<typeof import("@/features/operations/overview-api")>(),
   fetchOperationsOverview: vi.fn(),
@@ -17,17 +14,13 @@ const loadSnapshot = vi.mocked(fetchOperationsOverview);
 beforeEach(() => loadSnapshot.mockReset());
 
 describe("生产概览首屏", () => {
-  it("shows authorization and upstream read failures without rendering sample data", async () => {
-    for (const [state, label] of [
-      ["forbidden", "需要运维只读权限"],
-      ["unavailable", "暂时无法读取运行数据"],
-    ] as const) {
-      loadSnapshot.mockResolvedValue({ state });
-      const html = renderToStaticMarkup(await OperationsOverviewPage({}));
-      expect(html).toContain(label);
-      expect(html).not.toContain("关键链路");
-    }
-    expect(loadSnapshot).toHaveBeenCalledWith("Bearer viewer-example");
+  it("keeps public navigation available during an upstream failure", async () => {
+    loadSnapshot.mockResolvedValue({ state: "unavailable" });
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    expect(html).toContain("暂时无法读取运行数据");
+    expect(html).toContain('aria-label="运维工作台"');
+    expect(html).not.toContain("关键链路");
+    expect(loadSnapshot).toHaveBeenCalledWith();
   });
 
   it("renders valid empty records and missing backup telemetry independently", async () => {
@@ -35,7 +28,7 @@ describe("生产概览首屏", () => {
       state: "ready",
       snapshot: { asOf, crawl: { succeeded: 0, failed: 0, latestCompletedAt: null }, dailyReport: null, rag: null },
     });
-    const html = renderToStaticMarkup(await OperationsOverviewPage({}));
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
     expect(html).toContain("数据读取于");
     expect(html).toContain("无完成记录");
     expect(html).toContain("暂无已发布日报");
@@ -54,7 +47,7 @@ describe("生产概览首屏", () => {
         rag: { status: "ANSWERED", model: "deepseek-v4-flash", completedAt: asOf, cacheReplay: true },
       },
     });
-    const html = renderToStaticMarkup(await OperationsOverviewPage({}));
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
     expect(html).toContain("优先查看");
     expect(html).toContain('href="/admin/operations/sources"');
     expect(html).toContain('href="/reports/daily/2026-12-10"');
