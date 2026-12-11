@@ -1,4 +1,4 @@
-import { isCount, isRecord, isTimestamp, readOperations } from "./admin-read";
+import { isCount, isRecord, isTimestamp, operationsReader } from "./admin-read";
 
 export const ragStatus = {
   ANSWERED: "已回答",
@@ -40,6 +40,4 @@ function isSnapshot(value: unknown): value is OverviewSnapshot {
     ));
 }
 
-export function fetchOperationsOverview(authorization: string | null) {
-  return readOperations("overview", authorization, isSnapshot);
-}
+export const fetchOperationsOverview = operationsReader("overview", isSnapshot);

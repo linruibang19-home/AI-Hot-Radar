@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { OperationsFrame } from "@/features/operations/OperationsFrame";
-import { readOperationsAuthorization } from "@/features/operations/session";
 import { formatShortDateTime } from "@/lib/datetime";
 import { fetchOperationsOverview, ragStatus } from "@/features/operations/overview-api";
 import type { OverviewSnapshot } from "@/features/operations/overview-api";
@@ -16,13 +15,10 @@ function Clock({ value }: { value: string }) {
   return <time dateTime={value}>{formatShortDateTime(value)}</time>;
 }
 
-export default async function OperationsOverviewPage(
-  { searchParams }: { searchParams?: Promise<{ access?: string | string[] }> },
-) {
-  const [authorization, params] = await Promise.all([readOperationsAuthorization(), searchParams]);
-  const result = await fetchOperationsOverview(authorization);
+export default async function OperationsOverviewPage() {
+  const result = await fetchOperationsOverview();
   return (
-    <OperationsFrame page="overview" forbidden={result.state === "forbidden"} loginFailed={params?.access === "denied"}>
+    <OperationsFrame page="overview">
       <header className="ops-header">
         <h1 id="operations-page-title">生产概览</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}

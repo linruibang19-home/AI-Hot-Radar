@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { OperationsFrame } from "@/features/operations/OperationsFrame";
-import { readOperationsAuthorization } from "@/features/operations/session";
 import evaluation from "@/data/eval-summary.json";
 import { fetchRagProfile } from "@/features/operations/rag-profile-api";
 import { compareProfiles, releaseVerdict } from "@/features/operations/status";
@@ -32,14 +31,12 @@ function ProfileComparison({ current }: { current: ModelProfile }) {
       </div>
       <p>核对 AI Service 的主用问答配置与冻结评测记录。</p>
       <table className="ops-profile-table">
-        <thead><tr><th scope="col">核对项</th><th scope="col">运行配置</th><th scope="col">评测记录</th><th scope="col">结果</th></tr></thead>
+        <thead><tr><th scope="col">核对项</th><th scope="col">结果</th></tr></thead>
         <tbody>
           {compareProfiles(current, release.profile).map((row) => (
             <tr key={row.field}>
               <th scope="row">{fieldLabels[row.field]}</th>
-              <td>{row.current ? <code>{row.current}</code> : "未提供"}</td>
-              <td>{row.evaluated ? <code>{row.evaluated}</code> : "未记录"}</td>
-              <td>{row.matches ? "匹配" : row.current && row.evaluated ? "不同" : "缺少信息"}</td>
+              <td>{row.matches ? "匹配" : !row.current ? "运行配置未提供" : !row.evaluated ? "评测配置未记录" : "不同"}</td>
             </tr>
           ))}
         </tbody>
@@ -49,9 +46,9 @@ function ProfileComparison({ current }: { current: ModelProfile }) {
 }
 
 export default async function RagAcceptancePage() {
-  const profile = await fetchRagProfile(await readOperationsAuthorization());
+  const profile = await fetchRagProfile();
   return (
-    <OperationsFrame page="quality" forbidden={profile.state === "forbidden"}>
+    <OperationsFrame page="quality">
       <header className="ops-header"><h1 id="operations-page-title">问答验收</h1></header>
       {profile.state === "ready" ? <ProfileComparison current={profile.snapshot} /> : (
         <section className="ops-panel">

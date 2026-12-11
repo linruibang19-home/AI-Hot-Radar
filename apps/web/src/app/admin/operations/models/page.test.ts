@@ -1,10 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ModelOperationsPage from "./page";
-
-vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ Authorization: "Bearer viewer-example" }),
-}));
 
 const asOf = "2026-12-11T04:15:00Z";
 const base = {
@@ -13,7 +9,12 @@ const base = {
   latency: { samples: 0, p50Ms: null, p95Ms: null, sloP95Ms: 30000, minimumSamples: 20 },
 };
 
-afterEach(() => vi.unstubAllGlobals());
+let sequence = 0;
+beforeEach(() => vi.stubEnv("AHR_ADMIN_VIEWER_TOKEN", `viewer-example-${++sequence}`));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("模型运行", () => {
   it("separates standby generation from reuse of an archived answer", async () => {
@@ -30,7 +31,8 @@ describe("模型运行", () => {
     expect(html).toContain("31 秒");
     expect(html).toContain("超出告警阈值");
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/operations\/models$/),
-      expect.objectContaining({ headers: { Authorization: "Bearer viewer-example" }, cache: "no-store" }));
+      expect.objectContaining({ headers: { Authorization: "Bearer viewer-example-1" }, cache: "no-store" }));
+    expect(html).not.toContain("备用上限");
   });
 
   it("shows missing evidence and insufficient samples", async () => {
@@ -52,11 +54,11 @@ describe("模型运行", () => {
     expect(html).not.toContain("备用接手");
   });
 
-  it.each([[401, "需要运维只读权限"], [503, "暂时无法读取模型运行数据"]])(
-    "keeps the status distinct for HTTP %s", async (status, label) => {
+  it.each([401, 503])(
+    "shows read unavailability for HTTP %s", async (status) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
       const html = renderToStaticMarkup(await ModelOperationsPage());
-      expect(html).toContain(label);
+      expect(html).toContain("暂时无法读取模型运行数据");
       expect(html).not.toContain("配置与实际出答");
     },
   );

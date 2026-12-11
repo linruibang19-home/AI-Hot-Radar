@@ -1,4 +1,4 @@
-import { isCount, isRecord, isTimestamp, readOperations } from "./admin-read";
+import { isCount, isRecord, isTimestamp, operationsReader } from "./admin-read";
 import type { Tone } from "./status";
 
 export const runtimeLabels = {
@@ -61,7 +61,5 @@ function isSource(value: unknown): value is SourceObservation {
     && isRecord(fulltext24h) && [fulltext24h.accepted, fulltext24h.metadataOnly, fulltext24h.rejected].every(isCount);
 }
 
-export function fetchSourceOperations(authorization: string | null) {
-  return readOperations("sources", authorization, (value): value is SourceOperations =>
-    isRecord(value) && isTimestamp(value.asOf) && Array.isArray(value.sources) && value.sources.every(isSource));
-}
+export const fetchSourceOperations = operationsReader("sources", (value): value is SourceOperations =>
+  isRecord(value) && isTimestamp(value.asOf) && Array.isArray(value.sources) && value.sources.every(isSource));

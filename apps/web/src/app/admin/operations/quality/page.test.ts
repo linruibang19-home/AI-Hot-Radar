@@ -1,10 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RagAcceptancePage from "./page";
-
-vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ Authorization: "Bearer viewer-example" }),
-}));
 
 const profile = {
   release: "a".repeat(40),
@@ -14,7 +10,12 @@ const profile = {
   retrieval: "c".repeat(64),
 };
 
-afterEach(() => vi.unstubAllGlobals());
+let sequence = 0;
+beforeEach(() => vi.stubEnv("AHR_ADMIN_VIEWER_TOKEN", `viewer-example-${++sequence}`));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("问答验收", () => {
   it("shows historical scores while the archived profile is incomplete", async () => {
@@ -24,11 +25,14 @@ describe("问答验收", () => {
     expect(html).toContain("待验收");
     expect(html).toContain("未记录");
     expect(html).toContain("历史基线通过");
-    expect(html).toContain(profile.prompt);
+    expect(html).not.toContain(profile.prompt);
+    expect(html).not.toContain(profile.release);
+    expect(html).not.toContain(profile.generationConfig);
+    expect(html).not.toContain(profile.retrieval);
     expect(html).not.toContain("验收通过");
     expect(fetch).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/v1\/admin\/operations\/rag-profile$/),
-      expect.objectContaining({ headers: { Authorization: "Bearer viewer-example" } }),
+      expect.objectContaining({ headers: { Authorization: "Bearer viewer-example-1" } }),
     );
   });
 
@@ -50,10 +54,10 @@ describe("问答验收", () => {
     expect(html).toContain("历史基线通过");
   });
 
-  it("renders only the authorization notice when the viewer is denied", async () => {
+  it("keeps the public historical baseline when Core denies the service credential", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
     const html = renderToStaticMarkup(await RagAcceptancePage());
-    expect(html).toContain("需要运维只读权限");
-    expect(html).not.toContain("历史评测基线");
+    expect(html).toContain("运行配置暂时无法读取");
+    expect(html).toContain("历史评测基线");
   });
 });

@@ -85,7 +85,7 @@ interface NavEntry {
   href: string;
   label: string;
   icon: keyof typeof ICONS;
-  private?: boolean;
+  deferPrefetch?: boolean;
 }
 
 const SECTIONS: { label: string; entries: NavEntry[] }[] = [
@@ -104,7 +104,7 @@ const SECTIONS: { label: string; entries: NavEntry[] }[] = [
   {
     label: "运维",
     entries: [
-      { href: "/admin/operations", label: "运维工作台", icon: "admin", private: true },
+      { href: "/admin/operations", label: "运维工作台", icon: "admin", deferPrefetch: true },
     ],
   },
 ];
@@ -182,17 +182,17 @@ export function Sidebar() {
                       .filter(Boolean)
                       .join(" ")}
                     href={entry.href}
-                    prefetch={entry.private ? false : undefined}
+                    prefetch={entry.deferPrefetch ? false : undefined}
                     aria-current={active ? "page" : undefined}
                     aria-busy={pending || undefined}
                     onClick={() => {
                       if (!active) setPendingHref(entry.href);
                     }}
                     onMouseEnter={() => {
-                      if (!active && !entry.private) router.prefetch(entry.href);
+                      if (!active && !entry.deferPrefetch) router.prefetch(entry.href);
                     }}
                     onFocus={() => {
-                      if (!active && !entry.private) router.prefetch(entry.href);
+                      if (!active && !entry.deferPrefetch) router.prefetch(entry.href);
                     }}
                   >
                     <Icon>{ICONS[entry.icon]}</Icon>

@@ -1,11 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceObservation } from "@/features/operations/source-operations-api";
 import SourceOperationsPage from "./page";
-
-vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ Authorization: "Bearer viewer-example" }),
-}));
 
 const asOf = "2026-12-11T04:15:00Z";
 const base: SourceObservation = {
@@ -41,7 +37,12 @@ async function render(view?: string | string[]) {
   return renderToStaticMarkup(await SourceOperationsPage({ searchParams: Promise.resolve({ view }) }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+let sequence = 0;
+beforeEach(() => vi.stubEnv("AHR_ADMIN_VIEWER_TOKEN", `viewer-example-${++sequence}`));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("信源健康", () => {
   it("shows failed polls, missing polls and metadata decisions in the default view", async () => {
@@ -49,13 +50,13 @@ describe("信源健康", () => {
     const html = await render();
     expect(html).toContain('href="?view=attention" aria-current="page"');
     expect(html).toContain("轮询失败");
-    expect(html).toContain("HTTP_429");
+    expect(html).not.toContain("HTTP_429");
     expect(html).toContain("暂无调度记录");
     expect(html).toContain("<dt>仅元数据</dt><dd>3</dd>");
     expect(html).toContain("<dt>拒绝</dt><dd>1</dd>");
     expect(html).not.toMatch(/无新内容|入库或更新|运维暂停样本/);
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/operations\/sources$/),
-      expect.objectContaining({ headers: { Authorization: "Bearer viewer-example" }, cache: "no-store" }));
+      expect.objectContaining({ headers: { Authorization: "Bearer viewer-example-1" }, cache: "no-store" }));
     expect(html).not.toContain("viewer-example");
   });
 
@@ -67,7 +68,7 @@ describe("信源健康", () => {
     ]);
     const html = await render("all");
     expect(html).toContain("无新内容");
-    expect(html).toContain("HTTP 304");
+    expect(html).not.toContain("HTTP 304");
     expect(html).toContain("本轮有正文被拒");
     expect(html).toContain("<dt>正文通过</dt><dd>3</dd>");
     expect(html).toContain("<dt>入库或更新</dt><dd>2</dd>");
@@ -78,24 +79,25 @@ describe("信源健康", () => {
     const html = await render("paused");
     expect(html).toContain('href="?view=paused" aria-current="page"');
     expect(html).toContain("运维暂停样本");
-    expect(html).toContain("<dt>登记配置</dt><dd>启用</dd>");
-    expect(html).toContain("<dt>运维覆盖</dt><dd>暂停</dd>");
-    expect(html).toContain("<dt>记录的运行状态</dt><dd>运行中</dd>");
+    expect(html).toContain("已暂停");
+    expect(html).not.toContain("登记配置");
+    expect(html).not.toContain("运维覆盖");
     expect(html).not.toContain("正常信源样本");
   });
 
   it("distinguishes an empty registry from a valid empty attention filter", async () => {
     mockSnapshot([]);
     expect(await render()).toContain("暂无登记信源");
+    vi.stubEnv("AHR_ADMIN_VIEWER_TOKEN", "viewer-example-new-snapshot");
     mockSnapshot([base]);
     expect(await render(["unknown", "all"])).toContain("暂无需关注的信源");
   });
 
-  it.each([[401, "需要运维只读权限"], [503, "暂时无法读取信源数据"]])(
-    "keeps data availability distinct for HTTP %s", async (status, label) => {
+  it.each([401, 503])(
+    "shows read unavailability for HTTP %s", async (status) => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
       const html = await render();
-      expect(html).toContain(label);
+      expect(html).toContain("暂时无法读取信源数据");
       expect(html).not.toContain("暂无登记信源");
     },
   );

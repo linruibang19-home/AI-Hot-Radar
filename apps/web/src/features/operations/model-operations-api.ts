@@ -1,4 +1,4 @@
-import { isCount, isRecord, isTimestamp, readOperations } from "./admin-read";
+import { isCount, isRecord, isTimestamp, operationsReader } from "./admin-read";
 
 export const routeLabels = {
   primary: "主用出答",
@@ -50,6 +50,4 @@ function isSnapshot(value: unknown): value is ModelOperations {
       : isCount(latency.p50Ms) && isCount(latency.p95Ms) && latency.p95Ms >= latency.p50Ms);
 }
 
-export function fetchModelOperations(authorization: string | null) {
-  return readOperations("models", authorization, isSnapshot);
-}
+export const fetchModelOperations = operationsReader("models", isSnapshot);

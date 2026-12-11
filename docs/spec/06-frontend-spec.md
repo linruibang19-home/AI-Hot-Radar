@@ -70,7 +70,7 @@ app/
 ### 运维工作台
 
 - 站点侧栏进入 `/admin/operations`，页内导航切换生产概览、问答验收、模型运行和信源健康。
-- 依据 [ADR-0057](../adr/0057-browser-sessions-for-read-only-operations.md) 提供只读登录和退出。每个请求验证权限后才读取管理数据，四页均不进入索引。
+- 依据 [ADR-0058](../adr/0058-public-read-only-operations.md) 允许访客直接查看四页，数据由 Web 服务端使用只读凭据加载。四页均不进入索引。
 - 信源后台旧地址跳转到信源健康。公开评测 `/eval` 和运行统计 `/ops` 保留。
 
 ## 5. SEO 与元数据

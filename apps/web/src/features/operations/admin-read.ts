@@ -2,7 +2,7 @@ const API_BASE_URL = process.env.API_BASE_URL ?? "http://core-api:8080";
 
 export type AdminRead<T> =
   | { state: "ready"; snapshot: T }
-  | { state: "forbidden" | "unavailable" };
+  | { state: "unavailable" };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -17,22 +17,20 @@ export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export async function readOperations<T>(
-  view: "overview" | "rag-profile" | "models" | "sources",
-  authorization: string | null,
+type View = "overview" | "rag-profile" | "models" | "sources";
+
+async function readOperations<T>(
+  view: View,
+  viewer: string,
   validate: (value: unknown) => value is T,
 ): Promise<AdminRead<T>> {
-  if (!authorization?.startsWith("Bearer ") || !authorization.slice(7).trim()) {
-    return { state: "forbidden" };
-  }
   try {
     const response = await fetch(`${API_BASE_URL}/api/v1/admin/operations/${view}`, {
-      headers: { Authorization: authorization },
+      headers: { Authorization: `Bearer ${viewer}` },
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(4000),
     });
-    if (response.status === 401 || response.status === 403) return { state: "forbidden" };
     if (response.ok) {
       const snapshot: unknown = await response.json();
       if (validate(snapshot)) return { state: "ready", snapshot };
@@ -41,4 +39,19 @@ export async function readOperations<T>(
     return { state: "unavailable" };
   }
   return { state: "unavailable" };
+}
+
+export function operationsReader<T>(view: View, validate: (value: unknown) => value is T) {
+  let cached: { viewer: string; expiresAt: number; result: Promise<AdminRead<T>> } | undefined;
+  return async (): Promise<AdminRead<T>> => {
+    const viewer = process.env.AHR_ADMIN_VIEWER_TOKEN?.trim();
+    if (!viewer) return { state: "unavailable" };
+    if (cached?.viewer === viewer && Date.now() < cached.expiresAt) return cached.result;
+
+    const entry = { viewer, expiresAt: Infinity, result: readOperations(view, viewer, validate) };
+    cached = entry;
+    const result = await entry.result;
+    entry.expiresAt = Date.now() + (result.state === "ready" ? 30_000 : 5_000);
+    return result;
+  };
 }
