@@ -33,8 +33,31 @@ describe("生产概览首屏", () => {
     expect(html).toContain("无完成记录");
     expect(html).toContain("暂无已发布日报");
     expect(html).toContain("暂无完成记录");
-    expect(html).toContain("未接入");
+    expect(html).toContain("未校验");
+    expect(html).toContain("暂无校验记录");
     expect(html).not.toContain("优先查看");
+  });
+
+  it.each([
+    ["PASSED", "通过"],
+    ["FAILED", "失败"],
+    ["UNVERIFIED", "未校验"],
+  ] as const)("displays the latest backup time with result %s", async (checksumStatus, label) => {
+    const backupAt = "2026-12-10T15:58:49Z";
+    const backup = { backupAt, checksumStatus, path: "/private/data/backup.dump", sha256: "a".repeat(64) };
+    loadSnapshot.mockResolvedValue({
+      state: "ready",
+      snapshot: {
+        asOf, crawl: { succeeded: 0, failed: 0, latestCompletedAt: null }, dailyReport: null, rag: null, backup,
+      },
+    });
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    expect(html).toContain("备份 SHA‑256");
+    expect(html).toContain(`<dd>${label}</dd>`);
+    expect(html).toContain(`dateTime="${backupAt}"`);
+    expect(html).not.toContain(backup.path);
+    expect(html).not.toContain(backup.sha256);
+    expect(html.includes("优先查看")).toBe(checksumStatus === "FAILED");
   });
 
   it("links recorded failures and published reports while identifying a replay", async () => {

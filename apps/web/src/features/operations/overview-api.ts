@@ -7,6 +7,12 @@ export const ragStatus = {
   CLARIFICATION: "待澄清",
 } as const;
 
+export const backupStatus = {
+  PASSED: "通过",
+  FAILED: "失败",
+  UNVERIFIED: "未校验",
+} as const;
+
 export type OverviewSnapshot = {
   asOf: string;
   crawl: { succeeded: number; failed: number; latestCompletedAt: string | null };
@@ -17,15 +23,23 @@ export type OverviewSnapshot = {
     completedAt: string;
     cacheReplay: boolean;
   } | null;
+  backup?: { backupAt: string | null; checksumStatus: keyof typeof backupStatus } | null;
 };
 
 function nullableTimestamp(value: unknown): boolean {
   return value === null || isTimestamp(value);
 }
 
+function isBackup(value: unknown) {
+  if (value === undefined || value === null) return true;
+  if (!isRecord(value) || typeof value.checksumStatus !== "string"
+    || !Object.hasOwn(backupStatus, value.checksumStatus)) return false;
+  return value.backupAt === null ? value.checksumStatus === "UNVERIFIED" : isTimestamp(value.backupAt);
+}
+
 function isSnapshot(value: unknown): value is OverviewSnapshot {
   if (!isRecord(value) || !isTimestamp(value.asOf)) return false;
-  const { crawl, dailyReport, rag } = value;
+  const { crawl, dailyReport, rag, backup } = value;
   return isRecord(crawl) && isCount(crawl.succeeded) && isCount(crawl.failed)
     && nullableTimestamp(crawl.latestCompletedAt)
     && (dailyReport === null || (
@@ -37,7 +51,7 @@ function isSnapshot(value: unknown): value is OverviewSnapshot {
       isRecord(rag) && typeof rag.status === "string" && Object.hasOwn(ragStatus, rag.status)
       && (rag.model === null || typeof rag.model === "string")
       && isTimestamp(rag.completedAt) && typeof rag.cacheReplay === "boolean"
-    ));
+    )) && isBackup(backup);
 }
 
 export const fetchOperationsOverview = operationsReader("overview", isSnapshot);

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { OperationsFrame } from "@/features/operations/OperationsFrame";
 import { formatShortDateTime } from "@/lib/datetime";
-import { fetchOperationsOverview, ragStatus } from "@/features/operations/overview-api";
+import { backupStatus, fetchOperationsOverview, ragStatus } from "@/features/operations/overview-api";
 import type { OverviewSnapshot } from "@/features/operations/overview-api";
 import { Stats } from "@/features/operations/Stats";
 
@@ -35,14 +35,16 @@ export default async function OperationsOverviewPage() {
 }
 
 function Overview({ snapshot }: { snapshot: OverviewSnapshot }) {
-  const { crawl, dailyReport, rag } = snapshot;
+  const { crawl, dailyReport, rag, backup } = snapshot;
+  const backupFailed = backup?.checksumStatus === "FAILED";
   return (
     <>
-      {(crawl.failed > 0 || rag?.status === "FAILED") && (
+      {(crawl.failed > 0 || rag?.status === "FAILED" || backupFailed) && (
         <section className="ops-panel" aria-labelledby="production-attention">
           <h2 id="production-attention">优先查看</h2>
           {crawl.failed > 0 && <p>近 1 小时有 {crawl.failed} 次调度轮询失败。 <a href="/admin/operations/sources">查看信源健康</a></p>}
           {rag?.status === "FAILED" && <p>最近一轮问答失败。 <a href="/admin/operations/models">查看模型运行</a></p>}
+          {backupFailed && <p>最近一份数据库备份的 SHA‑256 校验失败。</p>}
         </section>
       )}
       <section aria-labelledby="production-links">
@@ -69,7 +71,13 @@ function Overview({ snapshot }: { snapshot: OverviewSnapshot }) {
               ? <><Clock value={rag.completedAt} />{rag.model && rag.status === "ANSWERED" ? ` · ${rag.model}` : ""}</>
               : "等待完成的问答记录",
           },
-          { label: "备份", value: "未接入", note: "概览暂无备份校验记录" },
+          {
+            label: "备份 SHA‑256",
+            value: backupStatus[backup?.checksumStatus ?? "UNVERIFIED"],
+            note: backup?.backupAt
+              ? <>最近备份 <Clock value={backup.backupAt} /></>
+              : backup ? "暂无备份记录" : "暂无校验记录",
+          },
         ]} />
       </section>
     </>

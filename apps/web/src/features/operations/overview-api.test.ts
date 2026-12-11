@@ -59,6 +59,8 @@ describe("operations overview API", () => {
     { ...snapshot, dailyReport: { periodKey: "../admin", publishedAt: null } },
     { ...snapshot, rag: { status: "constructor", model: "model", completedAt: asOf, cacheReplay: false } },
     { ...snapshot, asOf: "2026-12-11T07:00:00" },
+    { ...snapshot, backup: { backupAt: null, checksumStatus: "PASSED" } },
+    { ...snapshot, backup: { backupAt: "/backups/internal.dump", checksumStatus: "FAILED" } },
   ])("rejects malformed snapshots", async (payload) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(payload)));
     expect(await fetchOperationsOverview()).toEqual({ state: "unavailable" });

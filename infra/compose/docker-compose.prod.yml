@@ -140,6 +140,8 @@ services:
       # console cannot store a key — a save button that returns 503 — which is
       # a worse failure than not starting, because the feature looks present.
       LLM_CREDENTIAL_MASTER_KEY: ${LLM_CREDENTIAL_MASTER_KEY:?LLM_CREDENTIAL_MASTER_KEY must be set}
+    volumes:
+      - backup_status:/run/ahr-backup-status:ro
     env_file:
       - path: ${AHR_ENV_FILE:-.env}
         required: true
@@ -328,6 +330,27 @@ services:
     mem_limit: 192m
     restart: unless-stopped
 
+  # The verifier streams from the backup directory, then publishes only status.
+  backup-status:
+    <<: *default-logging
+    image: ${IMAGE_REPO:-ghcr.io/linruibang19-home/ai-hot-radar}/ai-service:${IMAGE_TAG:-latest}
+    command: ["python", "-B", "/backup-status.py"]
+    network_mode: none
+    read_only: true
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../scripts/backup-status.py:/backup-status.py:ro
+      - ./backups:/backups:ro
+      - backup_status:/run/ahr-backup-status
+    cpus: "0.25"
+    # The verifier reads 1 MiB at a time. Keep it inside the host's resident budget.
+    mem_limit: 32m
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+
   # Internal health and backup-age monitor. It has no Docker socket and cannot
   # mutate the stack; after a bounded number of failures it posts a redacted
   # event to the operator-provided HTTPS webhook.
@@ -390,5 +413,6 @@ services:
 
 volumes:
   postgres_data:
+  backup_status:
   caddy_data:
   caddy_config:
