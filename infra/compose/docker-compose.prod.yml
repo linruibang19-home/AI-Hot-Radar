@@ -345,7 +345,8 @@ services:
       - ./backups:/backups:ro
       - backup_status:/run/ahr-backup-status
     cpus: "0.25"
-    mem_limit: 64m
+    # The verifier reads 1 MiB at a time. Keep it inside the host's resident budget.
+    mem_limit: 32m
     restart: unless-stopped
     healthcheck:
       disable: true

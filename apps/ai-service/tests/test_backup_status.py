@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -127,8 +128,40 @@ def test_production_mounts_raw_backups_only_in_the_verifier_and_existing_backup_
     assert verifier["network_mode"] == "none"
     assert verifier["read_only"] is True
     assert verifier["cap_drop"] == ["ALL"]
-    assert verifier["mem_limit"] == "64m"
+    assert verifier["mem_limit"] == "32m"
     assert "./backups:/backups:ro" in verifier["volumes"]
     assert "backup_status:/run/ahr-backup-status:ro" in services["core-api"]["volumes"]
     for name in ("core-api", "web"):
         assert all("/backups" not in mount for mount in services[name].get("volumes", []))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux CI verifies the verifier memory budget")
+def test_streams_an_archive_larger_than_the_verifier_memory_budget(tmp_path: Path) -> None:
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    write_backup(backups, "20261211T010000Z", b"x" * (40 * 1024 * 1024))
+    result = tmp_path / "status.json"
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            """
+import resource
+import runpy
+import sys
+from pathlib import Path
+
+budget = 32 * 1024 * 1024
+resource.setrlimit(resource.RLIMIT_AS, (budget, budget))
+observer = runpy.run_path(sys.argv[1])["Observer"]
+observer(Path(sys.argv[2]), Path(sys.argv[3])).refresh()
+""",
+            str(SCRIPT),
+            str(backups),
+            str(result),
+        ],
+        check=True,
+        timeout=20,
+    )
+    assert json.loads(result.read_text())["checksumStatus"] == "PASSED"
