@@ -43,6 +43,10 @@
 | GET | `/search` | 关键词/过滤搜索 |
 | GET | `/sources/public` | 公开信源说明 |
 
+报告详情的 `sections[].items[].storySlug` 仅指向满足公开事件详情条件的时间线。
+未关联或未达到公开条件时该字段为空，仍保留条目和 `canonicalUrl`。
+`stats.stories` 按关联事件去重，未关联的条目分别计数，与可点击链接数无关。
+
 `GET /items` 参数：`cursor,limit<=50,from,to,company,product,topic,type,sourceTier,source,language,primaryOnly,storyOnly,q,sort`。
 
 列表 envelope：

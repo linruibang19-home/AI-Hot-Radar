@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+
+import { ReportWorkspace } from "./ReportWorkspace";
+import type { ReportDetail, ReportPeriod } from "@/lib/api";
 
 const SOURCE = readFileSync(
   fileURLToPath(new URL("./ReportWorkspace.tsx", import.meta.url)),
@@ -20,6 +25,32 @@ describe("report workspace", () => {
     expect(SOURCE).toContain("section.items.map");
     expect(SOURCE).not.toContain("bodyMarkdown");
     expect(SOURCE).not.toContain("dangerouslySetInnerHTML");
+  });
+
+  it.each<[ReportPeriod, string]>([
+    ["daily", "2026-12-12"],
+    ["weekly", "2026-W50"],
+    ["monthly", "2026-12"],
+  ])("only links public timelines in %s and keeps every original", (period, date) => {
+    const items = [null, null, "public-event"].map((storySlug, position) => ({
+      id: String(position), position, section: "research", title: `条目 ${position}`,
+      sourceId: "source", sourceName: "来源", sourceTier: "primary",
+      canonicalUrl: `https://example.com/${position}`, storySlug,
+      // A multi-source group can still fall below the confidence threshold.
+      independentSources: position === 0 ? 1 : 2,
+    }));
+    const report: ReportDetail = {
+      date, title: "报告", summary: "摘要", status: "PUBLISHED", bodyMarkdown: "",
+      generatedAt: "2026-12-12T12:00:00Z", itemCount: items.length, navigation: {},
+      sections: [{ key: "research", label: "研究", count: items.length, items }],
+      stats: { items: 3, sections: 1, sources: 1, primarySources: 3, stories: 3, readingMinutes: 1 },
+    };
+    const html = renderToStaticMarkup(createElement(ReportWorkspace, { period, reports: [report], report }));
+    expect(html.match(/href="\/stories\/[^"]*"/g)).toEqual(['href="/stories/public-event"']);
+    for (const item of items) {
+      expect(html).toContain(`href="${item.canonicalUrl}"`);
+    }
+    expect(html.match(/阅读原文/g)).toHaveLength(items.length);
   });
 
   it("keeps every fact traceable to its original evidence", () => {

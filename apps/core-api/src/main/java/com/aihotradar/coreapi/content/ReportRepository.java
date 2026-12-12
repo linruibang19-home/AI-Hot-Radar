@@ -35,7 +35,8 @@ public class ReportRepository {
                    COALESCE(ci.zh_title, ci.title) AS title,
                    ci.summary_zh, ci.canonical_url, ci.content_type,
                    s.id AS source_id, s.name AS source_name, s.organization,
-                   s.source_tier, st.slug AS story_slug,
+                   s.source_tier, st.id AS story_id,
+                   CASE WHEN %s THEN st.slug END AS story_slug,
                    COALESCE(st.independent_source_count, 1) AS independent_sources
               FROM report_item ri
               JOIN content_item ci ON ci.id = ri.content_item_id
@@ -43,7 +44,7 @@ public class ReportRepository {
               LEFT JOIN story st ON st.id = ci.story_id
              WHERE ri.report_id = :reportId
              ORDER BY ri.position
-            """;
+            """.formatted(StoryRepository.PUBLIC_STORY);
 
     static final String NAV_SQL =
             """
@@ -102,7 +103,8 @@ public class ReportRepository {
     List<ReportEntryRow> findEntries(UUID reportId) {
         return jdbc.query(
                 ITEMS_SQL,
-                new MapSqlParameterSource("reportId", reportId),
+                new MapSqlParameterSource("reportId", reportId)
+                        .addValue("minConfidence", StoryService.PUBLIC_CONFIDENCE_THRESHOLD),
                 (rs, rowNum) ->
                         new ReportEntryRow(
                                 rs.getString("section"),
@@ -116,6 +118,7 @@ public class ReportRepository {
                                 rs.getString("source_name"),
                                 rs.getString("organization"),
                                 rs.getString("source_tier"),
+                                rs.getObject("story_id", UUID.class),
                                 rs.getString("story_slug"),
                                 rs.getInt("independent_sources")));
     }
@@ -163,6 +166,7 @@ public class ReportRepository {
             String sourceName,
             String organization,
             String sourceTier,
+            UUID storyId,
             String storySlug,
             int independentSources) {}
 
