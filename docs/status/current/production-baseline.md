@@ -15,6 +15,8 @@
 | Core API 镜像 | `8662736f68c5309157e6862c9ef732c7f2923848` |
 | 数据库 | PostgreSQL 16.15、pgvector 0.8.7、Flyway V028，HNSW 索引有效 |
 
+仓库新增 Flyway V029，为运维信源快照添加最近调度轮询索引。生产迁移待发布验收。
+
 迁移沿用旧机实际运行的业务镜像，组成由新机 Compose 本地覆盖固定。后续换版按独立发布验收。参见 [镜像发布记录](https://github.com/linruibang19-home/AI-Hot-Radar/actions/workflows/release.yml)与[迁移作业手册](../../design/server-migration-runbook.md)。
 
 ## 2. 数据对账与运行验收
