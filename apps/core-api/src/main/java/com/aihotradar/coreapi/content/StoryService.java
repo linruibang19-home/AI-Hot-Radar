@@ -4,6 +4,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Application service that applies the public Story publication policy. */
 @Service
@@ -25,13 +27,14 @@ public class StoryService {
                 .toList();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Optional<StoryDetail> detail(String slug) {
         return repository.findPublishedBySlug(slug, PUBLIC_CONFIDENCE_THRESHOLD)
                 .map(
                         row ->
                                 new StoryDetail(
                                         toSummary(row),
-                                        repository.findTimeline(slug).stream()
+                                        repository.findTimeline(row.slug()).stream()
                                                 .map(StoryService::toEntry)
                                                 .toList()));
     }

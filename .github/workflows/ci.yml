@@ -98,6 +98,20 @@ jobs:
           test "$(PGPASSWORD=change-me psql -h localhost -U ai_hot_radar -d ai_hot_radar -Atc \
             "SELECT to_regclass('public.content_item') IS NOT NULL;")" = t
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Replay Story merges and splits against the migrated schema
+        working-directory: apps/ai-service
+        env:
+          AHR_STORY_TEST_PORT: "5432"
+          PGUSER: ai_hot_radar
+          PGDATABASE: ai_hot_radar
+          PGPASSWORD: change-me
+        run: |
+          python -m pip install "psycopg[binary]>=3.2,<4" pytest pytest-asyncio
+          python -m pytest --noconftest -q tests/test_story_identity.py
+
       - name: Verify standby budget accounting under concurrent requests
         env:
           PGHOST: localhost
