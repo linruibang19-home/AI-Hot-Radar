@@ -116,19 +116,6 @@ function forwardedFor(request: Request): Record<string, string> {
   return chain ? { "x-forwarded-for": chain } : {};
 }
 
-/**
- * Pass `Cache-Control: no-cache` through to ai-service.
- *
- * Answers are cached (ADR-0017), and someone looking at a suspect answer needs
- * a way to re-run it against the live pipeline — "ask it again" does nothing
- * when the same cached row comes back. The standard directive already means
- * this, so it travels rather than being reinvented as a query parameter.
- */
-function cacheDirective(request: Request): Record<string, string> {
-  const directive = request.headers.get("cache-control");
-  return directive ? { "cache-control": directive } : {};
-}
-
 export async function POST(request: Request) {
   const attempt = beginAttempt(request);
   const streaming = new URL(request.url).searchParams.get("stream") === "1";
@@ -183,7 +170,10 @@ export async function POST(request: Request) {
         "content-type": "application/json",
         "x-request-id": attempt.requestId,
         ...forwardedFor(request),
-        ...cacheDirective(request),
+        // With fetch cache: "no-store", Node supplies "no-cache" if omitted.
+        // That would bypass the AI answer cache (ADR-0017) on every ask.
+        // Preserve explicit refreshes and let AI check freshness by default.
+        "cache-control": request.headers.get("cache-control")?.trim() || "max-age=0",
       },
       body: JSON.stringify({
         question,
