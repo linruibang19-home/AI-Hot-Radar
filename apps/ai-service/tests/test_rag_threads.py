@@ -77,6 +77,14 @@ async def test_a_replay_keeps_this_readers_question_and_time(monkeypatch) -> Non
     question = "上个月 OpenAI 有哪些更新？"
     stored_plan = plan(original, asked_at=stored_at)
     cached = service.Answer(original, "缓存的回答", [], asked_at=stored_at, plan=stored_plan)
+    cached.metrics = {
+        "cache": {"outcome": "semantic"},
+        "total_ms": 999999,
+        "retrieval_ms": 111,
+        "stages_ms": {"generate": 100},
+        "numeric_audit": {"status": "ok", "ms": 35},
+        "execution": {"status": "answered", "candidate_count": 20},
+    }
     monkeypatch.setattr(service.psycopg, "connect", Mock(return_value=MagicMock()))
     monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(database_url="fixture"))
     monkeypatch.setattr(
@@ -94,11 +102,73 @@ async def test_a_replay_keeps_this_readers_question_and_time(monkeypatch) -> Non
     )
 
     assert answer.question == question
+    assert 0 <= answer.metrics["total_ms"] < 999999
+    assert "retrieval_ms" not in answer.metrics and "stages_ms" not in answer.metrics
+    assert "ms" not in answer.metrics.get("numeric_audit", {})
+    assert answer.metrics["execution"] == {
+        "status": "cached",
+        "reason": "semantic",
+        "candidate_count": 0,
+    }
     assert answer.as_dict()["askedAt"] == asked_at.isoformat()
     assert answer.plan is not None
     assert answer.plan.question == question
     assert answer.plan.asked_at == asked_at
     assert answer.plan.time_range == stored_plan.time_range
+
+
+async def test_cache_trace_unavailable_still_commits_this_attempt(monkeypatch) -> None:
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    old_id = "11111111-2222-4333-8444-555555555555"
+    request_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    cached = service._replay(
+        {
+            "queryId": old_id,
+            "answerMarkdown": "缓存回答 [1]",
+            "citations": [{"excerpt": "官方原文"}],
+        },
+        outcome="exact",
+        similarity=None,
+    )
+    monkeypatch.setattr(service.psycopg, "connect", Mock(return_value=connection))
+    monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(database_url="fixture"))
+    monkeypatch.setattr(service, "current_request_id", lambda: request_id)
+    monkeypatch.setattr(service, "_from_cache", AsyncMock(return_value=(cached, None)))
+
+    def unavailable(conn, replayed):
+        assert replayed == old_id
+        conn.commit.assert_called_once()
+        raise RuntimeError("trace unavailable")
+
+    monkeypatch.setattr(service, "load_trace", unavailable)
+    result = await service.answer_question(
+        "最近发布了哪些模型？", embedder=Mock(), reranker=None, llm=Mock()
+    )
+    assert result.query_id and result.query_id != old_id
+    assert result.metrics["cache"]["replayOf"] == old_id
+    assert result.metrics["execution"]["reason"] == "exact"
+    assert result.citations[0].excerpt == "官方原文" and result.trace == []
+    assert result.answer_markdown == "缓存回答 [1]"
+    connection.rollback.assert_called_once()
+    params = connection.cursor.return_value.__enter__.return_value.execute.call_args.args[1]
+    stored = params[7].obj
+    assert stored["request_id"] == request_id
+    assert request_id not in str(result.as_dict())
+    row = (
+        result.query_id,
+        result.question,
+        result.answer_markdown,
+        "ANSWERED",
+        {},
+        stored,
+        None,
+        [],
+        None,
+        [],
+    )
+    assert request_id not in str(service._as_conversation(row))
+    assert stored["request_id"] == request_id
 
 
 def test_the_replayed_answers_own_permalink_stays_reachable() -> None:

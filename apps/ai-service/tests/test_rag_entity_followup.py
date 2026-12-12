@@ -218,6 +218,13 @@ async def test_ambiguous_reference_clarifies_and_then_resumes_the_time_scope(rep
     clarification = await _ask("那它上周有哪些更新？", llm, persist=True)
 
     assert clarification.kind == "clarification" and not clarification.refused
+    assert clarification.metrics["total_ms"] >= 0
+    assert clarification.metrics["execution"] == {
+        "status": "clarified",
+        "reason": "ambiguous_reference",
+        "candidate_count": 0,
+    }
+    assert "stages_ms" not in clarification.metrics
     assert not clarification.citations
     assert (
         JAVA.name in clarification.answer_markdown and PYTHON.name in clarification.answer_markdown
@@ -246,6 +253,8 @@ async def test_ambiguous_reference_clarifies_and_then_resumes_the_time_scope(rep
     refused = await _ask(PYTHON.name, llm, persist=False)
     assert refused.refused and refused.kind == "rag" and not refused.citations
     assert refused.metrics["refusal_cause"] == "missing_followup_entity_evidence"
+    assert refused.metrics["total_ms"] >= refused.metrics["retrieval_ms"]
+    assert refused.metrics["execution"]["status"] == "refused"
     assert refused.plan and refused.plan.freshness_required and refused.plan.time_range
     assert (refused.plan.time_range.start, refused.plan.time_range.end) == (
         clarification.plan.time_range.start,
@@ -270,9 +279,57 @@ async def test_generation_failure_retains_request_and_stays_out_of_context(repla
     assert result.refused and not result.citations and not result.answer_markdown
     assert result.metrics["refusal_cause"] == "generation_unavailable"
     assert result.metrics["generation_failure"] == {"stage": "generate", "reason": "max_tokens"}
+    assert result.metrics["execution"]["status"] == "failed"
     assert result.metrics["total_ms"] >= result.metrics["stages_ms"]["generate"]
     assert turns == [FIRST]
     service._persist.assert_called_once_with(replay[0], result)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_answer_commits_before_optional_trace_failure(replay, monkeypatch, failed) -> None:
+    connection, _, turns = replay
+    order = []
+
+    def save(_conn, result):
+        order.append(result.metrics["execution"]["status"])
+        result.query_id = THREAD
+
+    def fail_trace(_conn, _identifier, trace):
+        order.append("trace")
+        assert trace.candidates
+        raise RuntimeError("optional table unavailable")
+
+    monkeypatch.setattr(service, "_persist", save)
+    monkeypatch.setattr(service, "persist_trace", fail_trace)
+    monkeypatch.setattr(service, "_store_in_cache", AsyncMock())
+    llm = _model(JAVA)
+    if failed:
+        llm.summarize.side_effect = LlmUnavailableError("offline", reason="max_tokens")
+    result = await _ask("前者有哪些新变化？", llm)
+    assert order == ["failed" if failed else "answered", "trace"]
+    connection.rollback.assert_called_once()
+    assert result.metrics["execution"]["candidate_count"] > 0
+    if failed:
+        assert not result.citations and turns == [FIRST]
+    else:
+        assert result.citations[0].excerpt == JAVA.passage
+        assert JAVA.claim in result.answer_markdown
+
+
+async def test_empty_retrieval_records_zero_without_manufacturing_rows(replay, monkeypatch):
+    connection, _, _ = replay
+    connection.replay_corpus.clear()
+    saved = Mock()
+    monkeypatch.setattr(service, "persist_trace", saved)
+    result = await _ask("前者有哪些新变化？", _model(None))
+    assert result.refused and not result.citations
+    assert result.metrics["total_ms"] >= result.metrics["retrieval_ms"]
+    assert result.metrics["execution"] == {
+        "status": "refused",
+        "reason": result.metrics["refusal_cause"],
+        "candidate_count": 0,
+    }
+    saved.assert_not_called()
 
 
 async def test_daily_brief_does_not_inherit_the_previous_subject(

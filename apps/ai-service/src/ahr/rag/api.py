@@ -529,9 +529,13 @@ async def ask_stream(request: AskRequest, http: Request) -> StreamingResponse:
                     conversation_id=conversation,
                 )
                 await queue.put(("answer", answer.as_dict()))
-            except Exception as exc:  # noqa: BLE001 - the stream must report, not 500
-                logger.exception("streamed answer failed")
-                await queue.put(("error", {"error": str(exc)}))
+            except Exception as exc:
+                # Provider exceptions may echo input. Only send a stable category.
+                timed_out = isinstance(exc, TimeoutError)
+                code = "timeout" if timed_out else "stream_error"
+                message = "回答超时，请稍后重试" if timed_out else "回答失败，请稍后重试"
+                logger.error("streamed answer failed (%s)", code)
+                await queue.put(("error", {"error": message, "code": code}))
             finally:
                 # Sentinel rather than racing the task against the queue: the
                 # producer decides when there is nothing more to send.

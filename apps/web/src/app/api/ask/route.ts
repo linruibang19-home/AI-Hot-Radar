@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { beginAttempt } from "./attempt";
+
 /**
  * Browser-facing proxy for question answering.
  *
@@ -128,6 +130,7 @@ function cacheDirective(request: Request): Record<string, string> {
 }
 
 export async function POST(request: Request) {
+  const attempt = beginAttempt(request);
   const streaming = new URL(request.url).searchParams.get("stream") === "1";
 
   let question = "";
@@ -156,13 +159,16 @@ export async function POST(request: Request) {
       timeTo = body.timeTo as string;
     }
   } catch {
+    attempt.finish("rejected", "invalid_body");
     return NextResponse.json({ error: "请求格式不正确" }, { status: 400 });
   }
 
   if (question.length < 2) {
+    attempt.finish("rejected", "invalid_length");
     return NextResponse.json({ error: "问题太短了" }, { status: 400 });
   }
   if (question.length > MAX_QUESTION_CHARS) {
+    attempt.finish("rejected", "invalid_length");
     return NextResponse.json({ error: "问题太长了" }, { status: 400 });
   }
 
@@ -175,6 +181,7 @@ export async function POST(request: Request) {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        "x-request-id": attempt.requestId,
         ...forwardedFor(request),
         ...cacheDirective(request),
       },
@@ -188,7 +195,9 @@ export async function POST(request: Request) {
     });
 
     if (!response.ok) {
-      console.error(`ai-service ${path} responded ${response.status}`);
+      if (response.status === 429) attempt.finish("rejected", "rate_limited");
+      else if (response.status === 504) attempt.finish("timeout", "upstream_timeout");
+      else attempt.finish("failed", response.status === 503 ? "service_unavailable" : "upstream_error");
 
       // A quota refusal is not a failure, and telling someone "请稍后重试" when
       // the answer is "you have used today's twenty" sends them into a retry
@@ -209,7 +218,7 @@ export async function POST(request: Request) {
     }
 
     if (streaming && response.body) {
-      return new Response(response.body, {
+      return new Response(attempt.relay(response.body), {
         headers: {
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache, no-transform",
@@ -218,11 +227,14 @@ export async function POST(request: Request) {
       });
     }
 
-    return NextResponse.json(await response.json(), {
+    const result = await response.json();
+    attempt.answer(result);
+    return NextResponse.json(result, {
       headers: { "cache-control": "no-store" },
     });
-  } catch (error) {
-    if (!request.signal.aborted) console.error(`ai-service ask unreachable:`, error);
+  } catch {
+    if (controller.signal.aborted) attempt.finish("timeout", "upstream_timeout");
+    else attempt.finish("failed", "upstream_error");
     return NextResponse.json({ error: "回答超时，请稍后重试" }, { status: 504 });
   } finally {
     // The stream is piped, not awaited, so this only bounds establishing it.

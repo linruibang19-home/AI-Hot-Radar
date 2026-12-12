@@ -22,7 +22,7 @@ def test_total_ms_is_stamped_after_the_support_stage() -> None:
     """The ordering *is* the correctness condition here."""
     source = inspect.getsource(service.answer_question)
     support_at = source.index('metrics["stages_ms"]["support"]')
-    total_at = source.index('\n        metrics["total_ms"]')
+    total_at = source.rindex("_finish(result, started, trace)")
 
     assert support_at < total_at, "total_ms must be measured after support scoring"
 
@@ -33,9 +33,10 @@ def test_total_ms_is_not_also_set_earlier() -> None:
     source = inspect.getsource(service.answer_question)
     brief, primary = source.split("\n        hits, retrieval_plan, metrics = await retrieve(")
     completed = primary.split("\n        parsed = parse_model_output(raw)", 1)[1]
-    assert completed.count('"total_ms"') == 1
-    assert brief.count('"total_ms"') == 1
-    assert brief.index("await _answer_model_brief(") < brief.index('"total_ms"')
+    assert inspect.getsource(service._finish).count('"total_ms"') == 1
+    assert '"total_ms"' not in source
+    assert completed.count("_finish(") == 1
+    assert brief[brief.index("await _answer_model_brief(") :].count("_finish(") == 1
 
 
 def test_the_stage_share_is_a_per_request_median() -> None:
