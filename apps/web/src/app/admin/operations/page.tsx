@@ -1,84 +1,98 @@
 import type { Metadata } from "next";
-import { OperationsFrame } from "@/features/operations/OperationsFrame";
-import { formatShortDateTime } from "@/lib/datetime";
+import type { ReactNode } from "react";
+import { Clock, Notice, OperationsFrame } from "@/features/operations/OperationsFrame";
 import { backupStatus, fetchOperationsOverview, ragStatus } from "@/features/operations/overview-api";
 import type { OverviewSnapshot } from "@/features/operations/overview-api";
-import { Stats } from "@/features/operations/Stats";
+import type { Tone } from "@/features/operations/status";
 
-export const metadata: Metadata = {
-  title: "生产概览",
-  robots: { index: false, follow: false },
-};
+export const metadata: Metadata = { title: "运维状态 · 概览", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
-
-function Clock({ value }: { value: string }) {
-  return <time dateTime={value}>{formatShortDateTime(value)}</time>;
-}
 
 export default async function OperationsOverviewPage() {
   const result = await fetchOperationsOverview();
   return (
     <OperationsFrame page="overview">
-      <header className="ops-header">
-        <h1 id="operations-page-title">生产概览</h1>
-        {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}
-      </header>
-      {result.state === "ready" ? (
-        <Overview snapshot={result.snapshot} />
-      ) : (
-        <div className="ops-panel">
-          <h2>暂时无法读取运行数据</h2>
-        </div>
-      )}
+      {result.state === "ready"
+        ? <Overview snapshot={result.snapshot} />
+        : <Notice tone="neutral" title="暂时无法读取运行数据" />}
     </OperationsFrame>
   );
 }
 
+function RecordRow({ label, status, tone, children, link }: {
+  label: string;
+  status: string;
+  tone: Tone;
+  children: ReactNode;
+  link?: ReactNode;
+}) {
+  return (
+    <tr>
+      <th scope="row">{label}</th>
+      <td><span className="ops-status" data-tone={tone}>{status}</span></td>
+      <td>{children}</td>
+      <td>{link}</td>
+    </tr>
+  );
+}
+
 function Overview({ snapshot }: { snapshot: OverviewSnapshot }) {
-  const { crawl, dailyReport, rag, backup } = snapshot;
-  const backupFailed = backup?.checksumStatus === "FAILED";
+  const { asOf, crawl, dailyReport, rag, backup } = snapshot;
+  const checksum = backup?.checksumStatus ?? "UNVERIFIED";
+  const failures = [
+    crawl.failed > 0 && "采集",
+    rag?.status === "FAILED" && "问答",
+    checksum === "FAILED" && "备份校验",
+  ].filter(Boolean);
+  const hasPoll = !!crawl.latestCompletedAt && crawl.succeeded > 0;
+  const complete = hasPoll && dailyReport?.publishedAt && rag && checksum === "PASSED";
+  const answerTone = rag?.status === "FAILED" ? "danger"
+    : rag?.status === "ANSWERED" && !rag.cacheReplay ? "healthy" : "neutral";
+
   return (
     <>
-      {(crawl.failed > 0 || rag?.status === "FAILED" || backupFailed) && (
-        <section className="ops-panel" aria-labelledby="production-attention">
-          <h2 id="production-attention">优先查看</h2>
-          {crawl.failed > 0 && <p>近 1 小时有 {crawl.failed} 次调度轮询失败。 <a href="/admin/operations/sources">查看信源健康</a></p>}
-          {rag?.status === "FAILED" && <p>最近一轮问答失败。 <a href="/admin/operations/models">查看模型运行</a></p>}
-          {backupFailed && <p>最近一份数据库备份的 SHA‑256 校验失败。</p>}
-        </section>
+      {failures.length > 0 ? (
+        <Notice tone="danger" title={`优先查看${failures.join("、")}`} asOf={asOf} />
+      ) : !complete ? (
+        <Notice tone="neutral" title="部分链路缺少记录" asOf={asOf} />
+      ) : answerTone === "healthy" ? (
+        <Notice tone="healthy" title="最近执行记录正常" asOf={asOf} />
+      ) : (
+        <Notice tone="neutral" title="最近一轮问答未生成新答案" asOf={asOf} />
       )}
       <section aria-labelledby="production-links">
-        <h2 id="production-links">关键链路</h2>
-        <Stats items={[
-          {
-            label: "采集",
-            value: crawl.latestCompletedAt ? `${crawl.succeeded} 次成功` : "无完成记录",
-            note: crawl.latestCompletedAt
-              ? <>近 1 小时调度轮询 · {crawl.failed} 次失败 · 最近完成 <Clock value={crawl.latestCompletedAt} /></>
-              : "近 1 小时内的调度轮询",
-          },
-          {
-            label: "日报",
-            value: dailyReport ? <a href={`/reports/daily/${dailyReport.periodKey}`}>{dailyReport.periodKey}</a> : "暂无已发布日报",
-            note: dailyReport
-              ? dailyReport.publishedAt ? <>发布时间 <Clock value={dailyReport.publishedAt} /></> : "发布时间未记录"
-              : "仅统计已发布日报",
-          },
-          {
-            label: "最近一轮问答",
-            value: rag ? rag.cacheReplay ? "复用历史答案" : ragStatus[rag.status] : "暂无完成记录",
-            note: rag
-              ? <><Clock value={rag.completedAt} />{rag.model && rag.status === "ANSWERED" ? ` · ${rag.model}` : ""}</>
-              : "等待完成的问答记录",
-          },
-          {
-            label: "备份 SHA‑256",
-            value: backupStatus[backup?.checksumStatus ?? "UNVERIFIED"],
-            note: backup?.backupAt
-              ? <>最近备份 <Clock value={backup.backupAt} /></>
-              : backup ? "暂无备份记录" : "暂无校验记录",
-          },
-        ]} />
+        <h2 id="production-links">最近运行记录</h2>
+        <div className="ops-sheet">
+          <table className="ops-records" aria-labelledby="production-links">
+            <thead>
+              <tr><th scope="col">链路</th><th scope="col">状态</th><th scope="col">最近记录</th><th scope="col">详情</th></tr>
+            </thead>
+            <tbody>
+              <RecordRow label="采集" status={crawl.failed ? "轮询有失败" : hasPoll ? "轮询正常" : "无完成记录"}
+                tone={crawl.failed ? "danger" : hasPoll ? "healthy" : "neutral"}
+                link={<a href="/admin/operations/sources">查看采集 →</a>}>
+                近 1 小时 {crawl.succeeded} 次成功 · {crawl.failed} 次失败
+                {crawl.latestCompletedAt && <> · <Clock value={crawl.latestCompletedAt} /></>}
+              </RecordRow>
+              <RecordRow label="日报" status={dailyReport ? "已发布" : "暂无已发布日报"}
+                tone={dailyReport ? "healthy" : "neutral"}
+                link={dailyReport && <a href={`/reports/daily/${dailyReport.periodKey}`}>查看日报 →</a>}>
+                {dailyReport ? <>{dailyReport.periodKey} 期 · {dailyReport.publishedAt
+                  ? <Clock value={dailyReport.publishedAt} /> : "发布时间未记录"}</> : "等待发布"}
+              </RecordRow>
+              <RecordRow label="问答" tone={answerTone}
+                status={!rag ? "暂无完成记录" : rag.cacheReplay && rag.status === "ANSWERED" ? "复用历史答案" : ragStatus[rag.status]}
+                link={<a href="/admin/operations/models">查看问答 →</a>}>
+                {rag ? <><Clock value={rag.completedAt} />{rag.model && rag.status === "ANSWERED" &&
+                  ` · ${rag.cacheReplay ? "原答案模型 " : ""}${rag.model}`}</> : "等待首轮问答"}
+              </RecordRow>
+              <RecordRow label="备份 SHA‑256" status={backupStatus[checksum]}
+                tone={checksum === "PASSED" ? "healthy" : checksum === "FAILED" ? "danger" : "neutral"}>
+                {backup?.backupAt ? <Clock value={backup.backupAt} /> : backup ? "暂无备份记录" : "暂无校验记录"}
+              </RecordRow>
+            </tbody>
+          </table>
+        </div>
       </section>
     </>
   );

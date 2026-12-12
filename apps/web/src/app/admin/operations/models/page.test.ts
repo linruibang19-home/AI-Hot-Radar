@@ -30,6 +30,14 @@ describe("模型运行", () => {
     expect(html).toContain("原答案模型 Archive");
     expect(html).toContain("31 秒");
     expect(html).toContain("超出告警阈值");
+    expect(html).toContain('href="/ops#latency-stages"');
+    expect(html).toContain("30 秒");
+    expect(html).toContain("6 秒");
+    const widths = [...html.matchAll(/<i style="width:([\d.]+)%"/g)].map((match) => Number(match[1]));
+    expect(widths).toHaveLength(3);
+    expect(widths[0]).toBeCloseTo(600 / 31);
+    expect(widths[1]).toBe(100);
+    expect(widths[2]).toBeCloseTo(3000 / 31);
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/operations\/models$/),
       expect.objectContaining({ headers: { Authorization: "Bearer viewer-example-1" }, cache: "no-store" }));
     expect(html).not.toContain("备用上限");

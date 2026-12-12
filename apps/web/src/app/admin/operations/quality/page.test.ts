@@ -23,6 +23,9 @@ describe("问答验收", () => {
     vi.stubGlobal("fetch", fetch);
     const html = renderToStaticMarkup(await RagAcceptancePage());
     expect(html).toContain("待验收");
+    expect(html).toContain("1 / 5 项匹配");
+    expect(html).toContain("4 项配置缺少核对记录");
+    expect(html).toContain("历史成绩仅供参考");
     expect(html).toContain("未记录");
     expect(html).toContain("历史基线通过");
     expect(html).not.toContain(profile.prompt);
@@ -34,6 +37,14 @@ describe("问答验收", () => {
       expect.stringMatching(/\/api\/v1\/admin\/operations\/rag-profile$/),
       expect.objectContaining({ headers: { Authorization: "Bearer viewer-example-1" } }),
     );
+  });
+
+  it("explains model drift separately from an incomplete historical record", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...profile, generator: "Other" })));
+    const html = renderToStaticMarkup(await RagAcceptancePage());
+    expect(html).toContain("主用生成模型与评测记录不同，4 项配置缺少核对记录");
+    expect(html).toContain("0 / 5 项匹配");
+    expect(html).not.toContain("验收通过");
   });
 
   it("keeps incomplete runtime metadata visible", async () => {

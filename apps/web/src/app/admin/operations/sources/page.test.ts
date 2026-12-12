@@ -56,6 +56,9 @@ describe("信源健康", () => {
     const html = await render();
     expect(html).toContain('href="?view=attention" aria-current="page"');
     expect(html).toContain("轮询失败");
+    expect(html).toContain("2 个信源需关注");
+    expect(html).toContain("正常 1 · 需关注 2 · 已暂停 1");
+    expect(html).toContain('data-tone="warning" style="flex-grow:2"');
     expect(html).not.toContain("HTTP_429");
     expect(html).toContain("暂无调度记录");
     expect(html).toContain("<dt>仅元数据</dt><dd>3</dd>");
@@ -119,6 +122,7 @@ describe("信源健康", () => {
 
     const html = await render("paused");
     expect(html).toContain("显示上次成功快照");
+    expect(html).not.toContain("启用信源轮询正常");
     expect(html).toContain(`dateTime="${asOf}"`);
     expect(html).toContain("运维暂停样本");
     expect(html).toContain(">重试</button>");

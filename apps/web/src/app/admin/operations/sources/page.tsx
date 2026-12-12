@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
-import { OperationsFrame } from "@/features/operations/OperationsFrame";
+import { Clock, Notice, OperationsFrame } from "@/features/operations/OperationsFrame";
 import { fetchSourceOperations, runtimeLabels } from "@/features/operations/source-operations-api";
 import type { SourceObservation, SourceOperations } from "@/features/operations/source-operations-api";
-import { formatShortDateTime } from "@/lib/datetime";
 import { retrySourceSnapshot } from "./actions";
 import { SourceRetryButton } from "./SourceRetryButton";
 
-export const metadata: Metadata = { title: "信源健康", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "运维状态 · 采集", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
 const views = {
@@ -15,10 +14,6 @@ const views = {
   paused: "已暂停",
 } as const;
 type View = keyof typeof views;
-
-function Clock({ value }: { value: string }) {
-  return <time dateTime={value}>{formatShortDateTime(value)}</time>;
-}
 
 function sourceGroup(source: SourceObservation) {
   if (!source.effectiveEnabled) return "paused";
@@ -46,10 +41,12 @@ function SourceRow({ source }: { source: SourceObservation }) {
       <summary>
         <span className="ops-source-name"><strong>{source.name}</strong><span>{source.organization} · {source.priority}</span></span>
         <span className="ops-status" data-tone={badge.tone}>{badge.label}</span>
-        <span className="ops-source-time">{pollLabel(latestRun)}</span>
+        <span className="ops-source-time" data-tone={latestRun?.status === "FAILED" ? "danger" : undefined}>
+          {pollLabel(latestRun)}
+        </span>
+        <span className="ops-last-success">最近成功 {lastSuccessAt ? <Clock value={lastSuccessAt} /> : "暂无记录"}</span>
       </summary>
       <div className="ops-source-detail">
-        <p>最近成功 · {lastSuccessAt ? <Clock value={lastSuccessAt} /> : "暂无记录"}</p>
         {latestRun && (
           <>
             <p>最近已结束的调度轮询 · <Clock value={latestRun.finishedAt} /></p>
@@ -74,7 +71,7 @@ function SourceRow({ source }: { source: SourceObservation }) {
   );
 }
 
-function SourceSnapshot({ snapshot, view }: { snapshot: SourceOperations; view: View }) {
+function SourceSnapshot({ snapshot, view, stale }: { snapshot: SourceOperations; view: View; stale: boolean }) {
   const rows = snapshot.sources.map((source) => ({ source, group: sourceGroup(source) }));
   const counts = {
     attention: rows.filter(({ group }) => group === "attention").length,
@@ -82,24 +79,42 @@ function SourceSnapshot({ snapshot, view }: { snapshot: SourceOperations; view: 
     paused: rows.filter(({ group }) => group === "paused").length,
   };
   const visible = view === "all" ? rows : rows.filter(({ group }) => group === view);
+  const normal = rows.length - counts.attention - counts.paused;
   return (
-    <section className="ops-panel ops-source-health" aria-labelledby="source-observations">
-      <h2 id="source-observations">采集记录</h2>
-      <nav className="ops-filters" aria-label="筛选信源">
-        {(Object.keys(views) as View[]).map((key) => (
-          <a key={key} href={`?view=${key}`} aria-current={key === view ? "page" : undefined}>
-            {views[key]} <span>{counts[key]}</span>
-          </a>
-        ))}
-      </nav>
-      {visible.length > 0 ? (
-        <div className="ops-source-list">
-          {visible.map(({ source }) => <SourceRow key={source.id} source={source} />)}
-        </div>
-      ) : (
-        <p>{rows.length === 0 ? "暂无登记信源" : view === "paused" ? "暂无暂停的信源" : "暂无需关注的信源"}</p>
+    <>
+      {!stale && (
+        <Notice asOf={snapshot.asOf}
+          tone={counts.attention ? "warning" : normal ? "healthy" : "neutral"}
+          title={counts.attention ? `${counts.attention} 个信源需关注` : normal ? "启用信源轮询正常" : "暂无启用信源"} />
       )}
-    </section>
+      <section className="ops-source-health" aria-labelledby="source-observations">
+        <div className="ops-heading">
+          <h2 id="source-observations">采集记录</h2>
+          {rows.length > 0 && <span>正常 {normal} · 需关注 {counts.attention} · 已暂停 {counts.paused}</span>}
+        </div>
+        {rows.length > 0 && (
+          <div className="ops-segments" aria-hidden="true">
+            {normal > 0 && <i data-tone="healthy" style={{ flexGrow: normal }} />}
+            {counts.attention > 0 && <i data-tone="warning" style={{ flexGrow: counts.attention }} />}
+            {counts.paused > 0 && <i data-tone="neutral" style={{ flexGrow: counts.paused }} />}
+          </div>
+        )}
+        <nav className="ops-filters" aria-label="筛选信源">
+          {(Object.keys(views) as View[]).map((key) => (
+            <a key={key} href={`?view=${key}`} aria-current={key === view ? "page" : undefined}>
+              {views[key]} <span>{counts[key]}</span>
+            </a>
+          ))}
+        </nav>
+        {visible.length > 0 ? (
+          <div className="ops-sheet ops-source-list">
+            {visible.map(({ source }) => <SourceRow key={source.id} source={source} />)}
+          </div>
+        ) : (
+          <p>{rows.length === 0 ? "暂无登记信源" : view === "paused" ? "暂无暂停的信源" : "暂无需关注的信源"}</p>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -111,24 +126,17 @@ export default async function SourceOperationsPage(
   const result = await fetchSourceOperations();
   return (
     <OperationsFrame page="sources">
-      <header className="ops-header">
-        <h1 id="operations-page-title">信源健康</h1>
-        {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}
-      </header>
       {result.state !== "ready" && (
-        <section className="ops-panel ops-source-read-notice" aria-labelledby="source-read-status">
-          <div role="status">
-            <h2 id="source-read-status">暂时无法读取信源数据</h2>
-            <p>{result.state === "stale"
-              ? <>显示上次成功快照 · <Clock value={result.snapshot.asOf} /></>
-              : "暂无可用快照"}</p>
-          </div>
-          <form action={retrySourceSnapshot}>
-            <SourceRetryButton />
-          </form>
-        </section>
+        <Notice tone="warning" title="暂时无法读取信源数据"
+          action={<form action={retrySourceSnapshot}><SourceRetryButton /></form>}>
+          {result.state === "stale"
+            ? <>显示上次成功快照 · <Clock value={result.snapshot.asOf} /></>
+            : "暂无可用快照"}
+        </Notice>
       )}
-      {result.state !== "unavailable" && <SourceSnapshot snapshot={result.snapshot} view={current} />}
+      {result.state !== "unavailable" && (
+        <SourceSnapshot snapshot={result.snapshot} view={current} stale={result.state === "stale"} />
+      )}
     </OperationsFrame>
   );
 }
