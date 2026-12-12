@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceObservation } from "@/features/operations/source-operations-api";
+import { revalidatePath } from "next/cache";
+import { retrySourceSnapshot } from "./actions";
 import SourceOperationsPage from "./page";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const asOf = "2026-12-11T04:15:00Z";
 const base: SourceObservation = {
@@ -42,6 +46,8 @@ beforeEach(() => vi.stubEnv("AHR_ADMIN_VIEWER_TOKEN", `viewer-example-${++sequen
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.useRealTimers();
+  vi.clearAllMocks();
 });
 
 describe("信源健康", () => {
@@ -98,9 +104,67 @@ describe("信源健康", () => {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
       const html = await render();
       expect(html).toContain("暂时无法读取信源数据");
+      expect(html).toContain("暂无可用快照");
+      expect(html).toContain(">重试</button>");
       expect(html).not.toContain("暂无登记信源");
     },
   );
+
+  it("retains the last successful snapshot and its time when a later read times out", async () => {
+    vi.useFakeTimers({ now: new Date(asOf) });
+    const fetch = mockSnapshot();
+    expect(await render("all")).toContain("数据读取于");
+    vi.advanceTimersByTime(30_001);
+    fetch.mockRejectedValueOnce(new DOMException("Fixture timeout", "TimeoutError"));
+
+    const html = await render("paused");
+    expect(html).toContain("显示上次成功快照");
+    expect(html).toContain(`dateTime="${asOf}"`);
+    expect(html).toContain("运维暂停样本");
+    expect(html).toContain(">重试</button>");
+    expect(html).not.toContain("数据读取于");
+    expect(html).not.toContain("Fixture timeout");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries after the failure cooldown, coalescing requests and preserving the selected filter", async () => {
+    vi.useFakeTimers({ now: new Date(asOf) });
+    const fetch = mockSnapshot();
+    await render("paused");
+    vi.advanceTimersByTime(30_001);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await render("paused")).toContain("显示上次成功快照");
+
+    const recoveredAt = "2026-12-11T04:16:00Z";
+    const paused = { ...base, id: "recovered", name: "已更新的暂停信源", effectiveEnabled: false };
+    fetch.mockResolvedValueOnce(Response.json({ asOf: recoveredAt, sources: [paused] }));
+    const retries = [retrySourceSnapshot(), retrySourceSnapshot()];
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all(retries);
+
+    const html = await render("paused");
+    expect(html).toContain("数据读取于");
+    expect(html).toContain(`dateTime="${recoveredAt}"`);
+    expect(html).toContain("已更新的暂停信源");
+    expect(html).toContain('href="?view=paused" aria-current="page"');
+    expect(html).not.toContain("上次成功快照");
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/operations/sources");
+  });
+
+  it.each([302, 403])("discards the previous snapshot for HTTP %s", async (status) => {
+    vi.useFakeTimers({ now: new Date(asOf) });
+    const fetch = mockSnapshot();
+    await render("all");
+    vi.advanceTimersByTime(30_001);
+    fetch.mockResolvedValueOnce(new Response(null, { status }));
+    const html = await render("all");
+    expect(html).toContain("暂无可用快照");
+    expect(html).not.toContain("正常信源样本");
+    expect(html).not.toContain("上次成功快照");
+  });
 
   it("does not substitute zero counts for a malformed snapshot", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ asOf, sources: [{ ...base, fulltext24h: {} }] })));
