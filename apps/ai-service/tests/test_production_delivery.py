@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import runpy
 import shutil
 import smtplib
 import subprocess
 import sys
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -98,22 +101,86 @@ def test_caddy_trusts_cloudflare_strictly_instead_of_private_ranges() -> None:
     assert "trusted_proxies static private_ranges" not in caddy
 
 
-def test_backup_check_requires_a_recent_nonempty_dump_and_checksum(tmp_path: Path) -> None:
+def test_monitor_reads_only_the_verifier_status() -> None:
+    services = yaml.safe_load(
+        (REPO / "infra/compose/docker-compose.prod.yml").read_text(encoding="utf-8")
+    )["services"]
+    monitor = services["monitor"]
+    assert "backup_status:/run/ahr-backup-status:ro" in monitor["volumes"]
+    assert all("/backups" not in mount for mount in monitor["volumes"])
+    assert "BACKUP_DIR" not in monitor["environment"]
+    assert "backup-status" in monitor["depends_on"]
+
+
+def test_source_check_error_is_not_an_empty_feed() -> None:
     monitor = load_monitor()
-    missing = monitor.check_backup(tmp_path, max_age_seconds=60, now=1000)
-    assert missing.ok is False
-    assert missing.detail == "missing"
+    assert monitor._stalled_detail(b'{"stalled":[{"source_id":"sample"}]}') == "stalled: sample"
+    for body in (b'{"stalled":[{"error":"OperationalError"}]}', b"invalid", b'{"stalled":1}'):
+        assert monitor._stalled_detail(body) == "source_check_unavailable"
 
-    dump = tmp_path / "ai_hot_radar-20260811T000000Z.dump"
-    dump.write_bytes(b"dump")
-    os.utime(dump, (950, 950))
-    no_checksum = monitor.check_backup(tmp_path, max_age_seconds=60, now=1000)
-    assert no_checksum.detail == "checksum_missing"
 
-    dump.with_suffix(".dump.sha256").write_text("checksum")
-    healthy = monitor.check_backup(tmp_path, max_age_seconds=60, now=1000)
-    assert healthy.ok is True
-    assert healthy.detail == "age_50s"
+def test_real_verifier_observation_reaches_monitor_without_archive_access(tmp_path: Path) -> None:
+    m = load_monitor()
+    observer = runpy.run_path(str(REPO / "infra/scripts/backup-status.py"))["Observer"]
+    backups = tmp_path / "private"
+    backups.mkdir()
+    record = tmp_path / "status.json"
+    verifier = observer(backups, record)
+    verifier.refresh()
+    assert m.check_backup(record, max_age_seconds=93600).detail == "missing"
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    dump = backups / f"ai_hot_radar-{stamp}.dump"
+    dump.write_bytes(b"abc")
+    verifier.refresh()
+    age_limit = 93600
+    assert m.check_backup(record, max_age_seconds=age_limit).detail == "checksum_unverified"
+    digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    dump.with_suffix(".dump.sha256").write_text(f"{digest}  {dump.name}\n", encoding="ascii")
+    verifier.refresh()
+    assert m.check_backup(record, max_age_seconds=age_limit).ok
+    dump.write_bytes(b"broken")
+    verifier.refresh()
+    assert m.check_backup(record, max_age_seconds=age_limit).detail == "checksum_failed"
+
+
+def test_monitor_distinguishes_unreadable_status_from_missing_archive(tmp_path: Path) -> None:
+    monitor = load_monitor()
+    path = tmp_path / "status.json"
+    assert monitor.check_backup(path, max_age_seconds=60).detail == "status_missing"
+    assert monitor.check_backup(tmp_path, max_age_seconds=60).detail == "status_unreadable"
+    for raw in (b"not JSON", b"[]", b"{}", b"\xff", b" " * 1025, b"[" * 512 + b"]" * 512):
+        path.write_bytes(raw)
+        assert monitor.check_backup(path, max_age_seconds=60).detail == "status_invalid"
+
+
+@pytest.mark.parametrize(
+    ("backup", "status", "observed", "detail"),
+    [
+        ("00:15:40+00:00", "PASSED", "00:16:40Z", "age_60s"),
+        ("00:15:39+00:00", "PASSED", "00:16:40Z", "stale"),
+        ("00:16:00Z", "FAILED", "00:16:40Z", "checksum_failed"),
+        ("00:16:00Z", "UNVERIFIED", "00:16:40Z", "checksum_unverified"),
+        (None, "UNVERIFIED", "00:16:40Z", "missing"),
+        (None, "PASSED", "00:16:40Z", "status_invalid"),
+        ("00:11:39Z", "PASSED", "00:11:39Z", "status_stale"),
+        ("00:16:00Z", "PASSED", "00:16:46Z", "status_invalid"),
+        ("00:16:41Z", "PASSED", "00:16:40Z", "status_invalid"),
+        ("00:16:00", "PASSED", "00:16:40Z", "status_invalid"),
+        ("00:16:00Z", "UNKNOWN", "00:16:40Z", "status_invalid"),
+    ],
+)
+def test_backup_status_contract(tmp_path: Path, backup, status, observed, detail) -> None:
+    monitor = load_monitor()
+    path = tmp_path / "status.json"
+    record = {
+        "backupAt": "1970-01-01T" + backup if backup else None,
+        "checksumStatus": status,
+        "observedAt": "1970-01-01T" + observed,
+    }
+    path.write_text(json.dumps(record), encoding="utf-8")
+    result = monitor.check_backup(path, max_age_seconds=60, now=1000)
+    assert result.detail == detail
+    assert result.ok == (detail == "age_60s")
 
 
 def test_backup_script_catalog_checks_before_publishing_dump() -> None:
@@ -121,6 +188,104 @@ def test_backup_script_catalog_checks_before_publishing_dump() -> None:
     assert 'pg_restore --list "$target.partial"' in script
     assert 'sha256sum "$target"' in script
     assert "BACKUP_RUN_ONCE" in script
+
+
+def test_verify_window_does_not_send_early_alert_or_spurious_recovery(monkeypatch) -> None:
+    m = load_monitor()
+    events = []
+
+    def record(msg):
+        events.append(msg)
+        return True
+
+    monkeypatch.setattr(m, "channels", lambda: {"test": record})
+    state = m.MonitorState()
+    pending = m.Check("backup", False, "checksum_unverified")
+    passed = m.Check("backup", True, "age_60s")
+    for now in (0, 60, 120, 180, 239):
+        state.update(pending, threshold=1, now=now)
+    assert events == []
+    state.update(pending, threshold=1, now=240)
+    assert events == ["AI Hot Radar alert: backup checksum_unverified"]
+    state.update(m.Check("backup", False, "checksum_failed"), threshold=1, now=260)
+    state.update(pending, threshold=1, now=300)
+    assert len(events) == 1
+    state.update(passed, threshold=1, now=360)
+    assert events[-1] == "AI Hot Radar recovered: backup"
+
+
+def test_only_unsuccessful_channels_retry_both_edges(monkeypatch) -> None:
+    m = load_monitor()
+    monkeypatch.setenv("ALERT_WEBHOOK_URL", "https://alerts.invalid")
+    monkeypatch.setenv("ALERT_EMAIL_TO", "test@example.invalid")
+    web, email = [], []
+    outcomes = iter([False, True, False, True])
+
+    def mail(msg):
+        email.append(msg)
+        return next(outcomes)
+
+    def webhook(msg):
+        web.append(msg)
+        return True
+
+    monkeypatch.setattr(m, "notify_email", mail)
+    monkeypatch.setattr(m, "notify_webhook", webhook)
+    state = m.MonitorState()
+    failed = m.Check("sources", False, "stalled: sample")
+    healthy = m.Check("sources", True, "ok")
+    state.update(failed, threshold=2, now=0)
+    assert web == email == []
+    for now in (60, 119, 120, 180):
+        state.update(failed, threshold=2, now=now)
+    assert web == ["AI Hot Radar alert: sources stalled: sample"]
+    assert email == web * 2
+    for now in (240, 241, 300, 360):
+        state.update(healthy, threshold=2, now=now)
+    assert web == ["AI Hot Radar alert: sources stalled: sample", "AI Hot Radar recovered: sources"]
+    assert email == [web[0], web[0], web[1], web[1]]
+
+
+def test_delivery_cooldown_is_bounded_and_cancelled_on_recovery(monkeypatch, caplog) -> None:
+    m = load_monitor()
+    attempts = []
+
+    def fail(msg):
+        attempts.append(msg)
+        raise ValueError("private-channel-secret")
+
+    monkeypatch.setattr(m, "channels", lambda: {"test": fail})
+    state = m.MonitorState()
+    failed = m.Check("backup", False, "checksum_failed")
+    for now in (0, 50, 60, 120, 180, 240, 1079):
+        state.update(failed, threshold=1, now=now)
+    assert len(attempts) == 3
+    state.update(failed, threshold=1, now=1080)
+    assert len(attempts) == 4
+    state.update(m.Check("backup", True, "age_10s"), threshold=1, now=1090)
+    assert len(attempts) == 4
+    state.update(failed, threshold=1, now=1100)
+    assert attempts == ["AI Hot Radar alert: backup checksum_failed"] * 5
+    assert "private-channel-secret" not in caplog.text
+
+
+def test_recovery_retry_cancelled_if_incident_returns(monkeypatch) -> None:
+    m = load_monitor()
+    events = []
+
+    def send(msg):
+        events.append(msg)
+        return len(events) != 2
+
+    monkeypatch.setattr(m, "channels", lambda: {"test": send})
+    state = m.MonitorState()
+    for now, ok in enumerate((False, False, True, False, False, True)):
+        state.update(m.Check("web", ok, "test"), threshold=2, now=now * 60)
+    assert events == [
+        "AI Hot Radar alert: web test",
+        "AI Hot Radar recovered: web",
+        "AI Hot Radar recovered: web",
+    ]
 
 
 def test_monitor_email_alert_uses_starttls_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
