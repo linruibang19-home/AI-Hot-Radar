@@ -39,36 +39,30 @@ public class StoryRepository {
               LEFT JOIN source ps ON ps.id = pi.source_id
             """;
 
-    static final String LIST_FILTER =
+    // Every public event link must satisfy the same policy as its destination.
+    // Callers use the st alias and bind StoryService.PUBLIC_CONFIDENCE_THRESHOLD.
+    static final String PUBLIC_STORY =
             """
-             WHERE st.status = 'PUBLISHED'
-               AND st.independent_source_count >= 2
-               AND (SELECT COUNT(*)
-                      FROM story_item confidence_items
-                     WHERE confidence_items.story_id = st.id
-                       AND confidence_items.similarity_score IS NOT NULL) >= st.item_count - 1
-               AND (SELECT MIN(confidence_items.similarity_score)
-                      FROM story_item confidence_items
-                     WHERE confidence_items.story_id = st.id
-                       AND confidence_items.similarity_score IS NOT NULL) >= :minConfidence
-             ORDER BY st.heat_score DESC NULLS LAST, st.occurred_at DESC
-             LIMIT :limit
+            st.status = 'PUBLISHED'
+            AND st.independent_source_count >= 2
+            AND (SELECT COUNT(*)
+                   FROM story_item confidence_items
+                  WHERE confidence_items.story_id = st.id
+                    AND confidence_items.similarity_score IS NOT NULL) >= st.item_count - 1
+            AND (SELECT MIN(confidence_items.similarity_score)
+                   FROM story_item confidence_items
+                  WHERE confidence_items.story_id = st.id
+                    AND confidence_items.similarity_score IS NOT NULL) >= :minConfidence
             """;
 
-    static final String DETAIL_FILTER =
-            """
-             WHERE st.slug = :slug
-               AND st.status = 'PUBLISHED'
-               AND st.independent_source_count >= 2
-               AND (SELECT COUNT(*)
-                      FROM story_item confidence_items
-                     WHERE confidence_items.story_id = st.id
-                       AND confidence_items.similarity_score IS NOT NULL) >= st.item_count - 1
-               AND (SELECT MIN(confidence_items.similarity_score)
-                      FROM story_item confidence_items
-                     WHERE confidence_items.story_id = st.id
-                       AND confidence_items.similarity_score IS NOT NULL) >= :minConfidence
-            """;
+    static final String LIST_FILTER =
+            " WHERE " + PUBLIC_STORY
+                    + """
+                      ORDER BY st.heat_score DESC NULLS LAST, st.occurred_at DESC
+                      LIMIT :limit
+                      """;
+
+    static final String DETAIL_FILTER = " WHERE st.slug = :slug AND " + PUBLIC_STORY;
 
     static final String ITEMS_SQL =
             """

@@ -52,12 +52,9 @@ public class ReportService {
 
     private ReportDetail buildDetail(
             String period, String key, ReportRepository.ReportRow row) {
-        List<ReportEntry> entries =
-                repository.findEntries(row.id()).stream()
-                        .map(ReportService::toEntry)
-                        .toList();
-        List<ReportSection> sections = groupSections(entries);
-        ReportStats stats = buildStats(row.bodyMarkdown(), sections, entries);
+        List<ReportRepository.ReportEntryRow> rows = repository.findEntries(row.id());
+        List<ReportSection> sections = groupSections(rows.stream().map(ReportService::toEntry).toList());
+        ReportStats stats = buildStats(row.bodyMarkdown(), sections, rows);
         return new ReportDetail(
                 row.date(),
                 row.title(),
@@ -93,19 +90,17 @@ public class ReportService {
     static ReportStats buildStats(
             String bodyMarkdown,
             List<ReportSection> sections,
-            List<ReportEntry> entries) {
+            List<ReportRepository.ReportEntryRow> entries) {
         Set<String> sources = new LinkedHashSet<>();
         Set<String> stories = new LinkedHashSet<>();
         int primarySources = 0;
-        for (ReportEntry entry : entries) {
+        for (var entry : entries) {
             sources.add(entry.sourceId());
             if ("primary".equalsIgnoreCase(entry.sourceTier())) {
                 primarySources++;
             }
-            stories.add(
-                    entry.storySlug() == null || entry.storySlug().isBlank()
-                            ? "item:" + entry.id()
-                            : "story:" + entry.storySlug());
+            // The group still counts once even when it has no public timeline.
+            stories.add(entry.storyId() == null ? "item:" + entry.id() : "story:" + entry.storyId());
         }
         int readableCharacters =
                 bodyMarkdown == null ? 0 : bodyMarkdown.replaceAll("\\s+", "").length();
