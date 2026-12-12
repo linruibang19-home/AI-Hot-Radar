@@ -62,4 +62,6 @@ function isSource(value: unknown): value is SourceObservation {
 }
 
 export const fetchSourceOperations = operationsReader("sources", (value): value is SourceOperations =>
-  isRecord(value) && isTimestamp(value.asOf) && Array.isArray(value.sources) && value.sources.every(isSource));
+  isRecord(value) && isTimestamp(value.asOf) && Array.isArray(value.sources) && value.sources.every(isSource),
+  { retainLastSuccess: true },
+);

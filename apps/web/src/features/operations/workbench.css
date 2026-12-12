@@ -115,6 +115,26 @@
 }
 
 .ops-panel p { margin-top: 8px; color: var(--muted); }
+.ops-source-read-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  border-color: #e5d4b3;
+  background: #fbf3e6;
+}
+.ops-source-retry {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ops-source-retry:disabled { cursor: wait; opacity: .65; }
 .ops-section-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .ops-live .ops-live-toolbar {
   margin-top: 0;

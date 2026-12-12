@@ -3,6 +3,8 @@ import { OperationsFrame } from "@/features/operations/OperationsFrame";
 import { fetchSourceOperations, runtimeLabels } from "@/features/operations/source-operations-api";
 import type { SourceObservation, SourceOperations } from "@/features/operations/source-operations-api";
 import { formatShortDateTime } from "@/lib/datetime";
+import { retrySourceSnapshot } from "./actions";
+import { SourceRetryButton } from "./SourceRetryButton";
 
 export const metadata: Metadata = { title: "信源健康", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -113,11 +115,20 @@ export default async function SourceOperationsPage(
         <h1 id="operations-page-title">信源健康</h1>
         {result.state === "ready" && <p>数据读取于 <Clock value={result.snapshot.asOf} /></p>}
       </header>
-      {result.state === "ready" ? <SourceSnapshot snapshot={result.snapshot} view={current} /> : (
-        <section className="ops-panel">
-          <h2>暂时无法读取信源数据</h2>
+      {result.state !== "ready" && (
+        <section className="ops-panel ops-source-read-notice" aria-labelledby="source-read-status">
+          <div role="status">
+            <h2 id="source-read-status">暂时无法读取信源数据</h2>
+            <p>{result.state === "stale"
+              ? <>显示上次成功快照 · <Clock value={result.snapshot.asOf} /></>
+              : "暂无可用快照"}</p>
+          </div>
+          <form action={retrySourceSnapshot}>
+            <SourceRetryButton />
+          </form>
         </section>
       )}
+      {result.state !== "unavailable" && <SourceSnapshot snapshot={result.snapshot} view={current} />}
     </OperationsFrame>
   );
 }
