@@ -340,7 +340,7 @@ export default async function OpsPage() {
       </section>
 
       <section className="eval-section">
-        <h2 className="section-title">延迟去了哪里</h2>
+        <h2 className="section-title" id="latency-stages">延迟去了哪里</h2>
         <div className="table-scroll">
           <table className="table eval-table">
             <thead>

@@ -41,8 +41,19 @@ it("renders and links all four read-only views for a visitor", async () => {
   for (const [path, marker, page] of routes) {
     const html = renderToStaticMarkup(await page());
     expect(html).toContain(`id="${marker}"`);
-    expect(html).toContain(`href="/admin/operations${path}" aria-current="page"`);
-    for (const [destination] of routes) expect(html).toContain(`href="/admin/operations${destination}"`);
+    const main = html.match(/<nav [^>]*aria-label="运维状态".*?<\/nav>/)?.[0] ?? "";
+    expect(main.match(/<a /g)).toHaveLength(3);
+    for (const destination of ["", "/sources", "/models"]) {
+      expect(main).toContain(`href="/admin/operations${destination}"`);
+    }
+    const inQA = path === "/models" || path === "/quality";
+    const current = main.match(/<a [^>]*aria-current="(?:true|page)"[^>]*>([^<]+)<\/a>/)?.[1];
+    expect(current).toBe(inQA ? "问答" : path === "/sources" ? "采集" : "概览");
+    expect(html.includes('aria-label="问答视图"')).toBe(inQA);
+    if (inQA) {
+      expect(html).toContain('href="/admin/operations/quality"');
+      expect(html).toMatch(new RegExp(`<a [^>]*aria-current="page"[^>]*>${path === "/quality" ? "质量验收" : "运行"}</a>`));
+    }
     expect(html).not.toMatch(/<form|type="password"|\/api\/v1\/admin\/|运维访问密钥/);
     expect(html).not.toContain(viewer);
   }

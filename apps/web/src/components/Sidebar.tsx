@@ -104,7 +104,7 @@ const SECTIONS: { label: string; entries: NavEntry[] }[] = [
   {
     label: "运维",
     entries: [
-      { href: "/admin/operations", label: "运维工作台", icon: "admin", deferPrefetch: true },
+      { href: "/admin/operations", label: "运维状态", icon: "admin", deferPrefetch: true },
     ],
   },
 ];

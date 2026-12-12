@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
-import { OperationsFrame } from "@/features/operations/OperationsFrame";
+import { Notice, OperationsFrame } from "@/features/operations/OperationsFrame";
 import evaluation from "@/data/eval-summary.json";
 import { fetchRagProfile } from "@/features/operations/rag-profile-api";
 import { compareProfiles, releaseVerdict } from "@/features/operations/status";
 import type { ModelProfile } from "@/features/operations/status";
-import { Stats } from "@/features/operations/Stats";
 import { historicalReleasePassed } from "@/lib/rag-release";
 
-export const metadata: Metadata = { title: "问答验收", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "运维状态 · 质量验收", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
 const fieldLabels = {
@@ -23,53 +22,78 @@ const percent = new Intl.NumberFormat("zh-CN", { style: "percent", minimumFracti
 
 function ProfileComparison({ current }: { current: ModelProfile }) {
   const verdict = releaseVerdict(current, release.profile, historicalReleasePassed);
+  const checks = compareProfiles(current, release.profile);
+  const matched = checks.filter((row) => row.matches).length;
+  const differences = checks.filter((row) => !row.matches && row.current && row.evaluated);
+  const missing = checks.length - matched - differences.length;
+  const reasons = [
+    differences.length > 0 && `${differences.map((row) => fieldLabels[row.field]).join("、")}与评测记录不同`,
+    missing > 0 && `${missing} 项配置缺少核对记录`,
+  ].filter(Boolean);
+
   return (
-    <section className="ops-panel" aria-labelledby="current-acceptance">
-      <div className="ops-section-heading">
-        <h2 id="current-acceptance">当前配置验收</h2>
-        <span className="ops-status" data-tone={verdict.tone}>{verdict.label}</span>
-      </div>
-      <p>核对 AI Service 的主用问答配置与冻结评测记录。</p>
-      <table className="ops-profile-table">
-        <thead><tr><th scope="col">核对项</th><th scope="col">结果</th></tr></thead>
-        <tbody>
-          {compareProfiles(current, release.profile).map((row) => (
-            <tr key={row.field}>
-              <th scope="row">{fieldLabels[row.field]}</th>
-              <td>{row.matches ? "匹配" : !row.current ? "运行配置未提供" : !row.evaluated ? "评测配置未记录" : "不同"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+    <>
+      <Notice tone={verdict.tone} title={`当前配置${verdict.label}`}>
+        {reasons.length > 0
+          ? `${reasons.join("，")}。历史成绩仅供参考。`
+          : "当前配置与冻结评测记录完全一致。"}
+      </Notice>
+      <section aria-labelledby="current-acceptance">
+        <h2 id="current-acceptance">配置核对</h2>
+        <details className="ops-sheet ops-comparison">
+          <summary>
+            <strong>{matched} / {checks.length} 项匹配</strong>
+            <span className="ops-segments" aria-hidden="true">
+              {checks.map((row) => (
+                <i key={row.field} data-tone={row.matches ? "healthy" : row.current && row.evaluated ? "warning" : "neutral"} />
+              ))}
+            </span>
+            <span>核对明细</span>
+          </summary>
+          <dl className="ops-pairs">
+            {checks.map((row) => (
+              <div key={row.field}>
+                <dt>{fieldLabels[row.field]}</dt>
+                <dd>{row.matches ? "匹配" : !row.current ? "运行配置未提供" : !row.evaluated ? "评测配置未记录" : "不同"}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      </section>
+    </>
   );
 }
 
 export default async function RagAcceptancePage() {
   const profile = await fetchRagProfile();
+  const scores = [
+    ["证据召回率 (Recall@20)", release.retrieval["recall@20"]],
+    ["事实句引用完整性", release.generation.citation_coverage],
+    ["段落支持达标率", release.generation.support_supported],
+  ] as const;
   return (
     <OperationsFrame page="quality">
-      <header className="ops-header"><h1 id="operations-page-title">问答验收</h1></header>
       {profile.state === "ready" ? <ProfileComparison current={profile.snapshot} /> : (
-        <section className="ops-panel">
-          <h2>运行配置暂时无法读取</h2>
-          <p>当前配置待验收。</p>
-        </section>
+        <Notice tone="neutral" title="当前配置待验收">运行配置暂时无法读取</Notice>
       )}
-      <section className="ops-panel" aria-labelledby="archived-gate">
-        <div className="ops-section-heading">
+      <section aria-labelledby="archived-gate">
+        <div className="ops-heading">
           <h2 id="archived-gate">历史评测基线</h2>
-          <span className="ops-status" data-tone={historicalReleasePassed ? "healthy" : "danger"}>
-            {historicalReleasePassed ? "历史基线通过" : "历史基线未通过"}
-          </span>
+          <a href="/eval">查看历史评测详情 →</a>
         </div>
-        <p>{release.snapshot.generationModel} · {release.generation.questions} 题 · 语料截至 {release.snapshot.cutoff.split("T")[0]}</p>
-        <Stats items={[
-          { label: "证据召回率", value: percent.format(release.retrieval["recall@20"]), note: "主集 Recall@20" },
-          { label: "事实句引用完整性", value: percent.format(release.generation.citation_coverage), note: "冻结黄金集" },
-          { label: "段落支持达标率", value: percent.format(release.generation.support_supported), note: "冻结黄金集" },
-        ]} />
-        <p><a href="/eval">查看历史评测详情</a></p>
+        <div className="ops-sheet">
+          <div className="ops-archive">
+            <span className="ops-status" data-tone={historicalReleasePassed ? "healthy" : "danger"}>
+              {historicalReleasePassed ? "历史基线通过" : "历史基线未通过"}
+            </span>
+            <span>{release.snapshot.generationModel} · {release.generation.questions} 题 · 语料截至 {release.snapshot.cutoff.split("T")[0]}</span>
+          </div>
+          <dl className="ops-scores">
+            {scores.map(([label, score]) => (
+              <div key={label}><dt>{label}</dt><dd>{percent.format(score)}</dd></div>
+            ))}
+          </dl>
+        </div>
       </section>
     </OperationsFrame>
   );
