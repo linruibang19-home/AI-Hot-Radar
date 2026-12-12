@@ -12,6 +12,7 @@ silently discard that evidence.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -27,6 +28,7 @@ from psycopg.types.json import Json
 
 from ahr import tracing
 from ahr.config import get_settings
+from ahr.observability import current_request_id
 from ahr.processing.llm import LlmClient, LlmUnavailableError, TokenUsage
 from ahr.processing.llm_standby import StandbyPurpose, standby_for
 from ahr.rag.anchor import Siblings, choose_anchors, sentences_by_citation, visible_siblings
@@ -184,13 +186,16 @@ def add_stage_event(name: str, elapsed_ms: int, detail: dict[str, Any]) -> None:
     """Record one stage on the current span, if tracing is on."""
     if not tracing.enabled():
         return
-    from opentelemetry import trace as otel
+    try:
+        from opentelemetry import trace as otel
 
-    current = otel.get_current_span()
-    attributes = {
-        f"ahr.{k}": v for k, v in detail.items() if isinstance(v, (str, int, float, bool))
-    }
-    current.add_event(f"stage.{name}", {**attributes, "ahr.ms": elapsed_ms})
+        current = otel.get_current_span()
+        attributes = {
+            f"ahr.{k}": v for k, v in detail.items() if isinstance(v, (str, int, float, bool))
+        }
+        current.add_event(f"stage.{name}", {**attributes, "ahr.ms": elapsed_ms})
+    except Exception:
+        logger.warning("could not record retrieval stage")
 
 
 async def _noop_stage(name: str, detail: dict[str, Any]) -> None:
@@ -1018,8 +1023,7 @@ async def _from_cache(
 async def _store_in_cache(answer: Answer, state: _CacheState) -> None:
     """Remember a fresh answer, and index its question for near-matching.
 
-    Refusals are filtered inside `put_answer` rather than here, so every call
-    site inherits the rule instead of having to remember it.
+    `put_answer` also guards against storing refusals.
     """
     client = cache_client()
     await put_answer(client, state.key, answer.as_dict())
@@ -1052,7 +1056,7 @@ def _mark_generation_failure(
     metrics["refusal_cause"] = "generation_unavailable"
     metrics["generation_failure"] = {"stage": "generate", "reason": exc.reason}
     metrics["stages_ms"]["generate"] = int((time.monotonic() - started) * 1000)
-    logger.warning("generation failed: %s (%s)", exc, exc.reason)
+    logger.warning("generation failed (%s)", exc.reason)
 
 
 def _audit_candidate(
@@ -1076,6 +1080,50 @@ def _numeric_audit_rejection(audited: dict[str, Any] | None) -> str | None:
     if has_unsafe_percentage_currency_mix(str(audited.get("answer_markdown") or "")):
         return "unsafe_mix"
     return None
+
+
+def _finish(result: Answer, started: float, trace: RetrievalTrace) -> None:
+    """Measure this execution up to the decision, including verification, before saving it."""
+    metrics = result.metrics
+    cache = metrics.get("cache", {}).get("outcome")
+    cause = metrics.get("refusal_cause")
+    if cache in ("exact", "semantic"):
+        status, reason = "cached", cache
+        # A replay keeps the original citations and evidence provenance. Neither
+        # its timings nor its token counts belong to this execution.
+        for key in (
+            "retrieval_ms",
+            "stages_ms",
+            "prompt_tokens",
+            "completion_tokens",
+            "cached_tokens",
+        ):
+            metrics.pop(key, None)
+        if isinstance(metrics.get("numeric_audit"), dict):
+            metrics["numeric_audit"] = {
+                k: v for k, v in metrics["numeric_audit"].items() if k != "ms"
+            }
+    elif result.kind == "clarification":
+        status, reason = "clarified", "ambiguous_reference"
+    elif cause == "generation_unavailable":
+        status, reason = "failed", cause
+    elif result.refused:
+        status, reason = "refused", cause or "insufficient_evidence"
+    else:
+        status, reason = "answered", "corpus_stats" if result.kind == "corpus_stats" else "verified"
+
+    metrics["execution"] = {
+        "status": status,
+        "reason": reason,
+        "candidate_count": len(trace.candidates),
+    }
+    metrics["total_ms"] = int((time.monotonic() - started) * 1000)
+    # Retrieval emits its own events. Only include measured post-retrieval
+    # durations, with no model output, questions or passages in span attributes.
+    for stage in ("select", "parent", "generate", "numeric_audit", "support"):
+        elapsed = metrics.get("stages_ms", {}).get(stage)
+        if isinstance(elapsed, int):
+            add_stage_event(stage, elapsed, {})
 
 
 async def answer_question(
@@ -1161,6 +1209,7 @@ async def answer_question(
                     asked_at=moment,
                     conversation_id=conversation_id,
                 )
+                _finish(result, started, trace)
                 if persist:
                     _persist(connection, result)
                     await _extend_thread(result, turns, conversation_id)
@@ -1202,6 +1251,7 @@ async def answer_question(
                 asked_at=moment,
                 conversation_id=conversation_id,
             )
+            _finish(result, started, trace)
             if persist:
                 _persist(connection, result)
                 await _extend_thread(result, turns, conversation_id)
@@ -1258,6 +1308,7 @@ async def answer_question(
             # this reader never wrote into their own conversation.
             if cached.plan is not None:
                 cached.plan = replace(cached.plan, question=question, asked_at=moment)
+            _finish(cached, started, trace)
             if persist:
                 # The answer being replayed keeps its own permalink reachable:
                 # that row owns the retrieval trace, and this turn has none of
@@ -1272,8 +1323,9 @@ async def answer_question(
                     # answer, because nothing visible happened. The rows belong
                     # to the original retrieval and are labelled as such by
                     # `cache.replayOf` sitting beside them.
-                    cached.trace = load_trace(connection, str(replayed))
                 _persist(connection, cached)
+                if replayed:
+                    cached.trace = _read_trace(connection, str(replayed))
                 await _extend_thread(cached, turns, conversation_id)
             return cached
 
@@ -1296,7 +1348,7 @@ async def answer_question(
             result.rewritten_question = rewritten
             result.conversation_id = conversation_id
             result.metrics["cache"] = cache_state.as_metrics()
-            result.metrics["total_ms"] = int((time.monotonic() - started) * 1000)
+            _finish(result, started, trace)
             if persist:
                 await _save_answer(
                     connection,
@@ -1416,6 +1468,7 @@ async def answer_question(
                 refusal = DAILY_BRIEF_EVIDENCE_MISSING
                 limitations = []
             else:
+                metrics["refusal_cause"] = "no_evidence"
                 refusal = "检索为空"
                 limitations = ["检索没有返回任何内容"]
             if current_pricing:
@@ -1433,9 +1486,11 @@ async def answer_question(
                 metrics=metrics,
                 asked_at=moment,
             )
+            _finish(result, started, trace)
             if persist:
-                _persist(connection, result)
-                await _extend_thread(result, turns, conversation_id)
+                await _save_answer(
+                    connection, result, trace, cache_state, turns, conversation_id, cited_hits=[]
+                )
             return result
 
         step = time.monotonic()
@@ -1469,7 +1524,6 @@ async def answer_question(
                     )
         except LlmUnavailableError as exc:
             _mark_generation_failure(metrics, exc, step)
-            metrics["total_ms"] = int((time.monotonic() - started) * 1000)
             metrics["prompt_version"] = prompt_version
             result = Answer(
                 question=asked,
@@ -1483,8 +1537,11 @@ async def answer_question(
                 metrics=metrics,
                 asked_at=moment,
             )
+            _finish(result, started, trace)
             if persist:
-                _persist(connection, result)
+                await _save_answer(
+                    connection, result, trace, cache_state, turns, conversation_id, cited_hits=[]
+                )
             return result
 
         metrics["stages_ms"]["generate"] = int((time.monotonic() - step) * 1000)
@@ -1835,23 +1892,6 @@ async def answer_question(
                 connection, client=llm, usage=usage, serving=persist, prompt_version=prompt_version
             )
 
-        # Support scoring used to sit here, after the answer was already fixed.
-        # It has moved above `check_invariants`, because a score that arrives
-        # after the decision it should inform can only be decoration.
-
-        # `total_ms` last, because support scoring is part of the request.
-        #
-        # It used to be stamped just after generation, which left the support
-        # stage — a reranker round trip, median 2.3s — outside the total the
-        # dashboard reports as end-to-end latency. Two consequences, and the
-        # second is how it surfaced: p50 was understated by roughly that much,
-        # and the stage shares summed to 122.7% because one of the stages was
-        # being divided by a total that excluded it.
-        #
-        # The reader waits for support scoring like everything else, so it
-        # counts. Recomputing the shares was treating the symptom.
-        metrics["total_ms"] = int((time.monotonic() - started) * 1000)
-
         result = Answer(
             question=asked,
             answer_markdown=text,
@@ -1870,6 +1910,7 @@ async def answer_question(
             asked_at=moment,
             considered=[] if credential_blocked else summarise_considered(evidence),
         )
+        _finish(result, started, trace)
         if persist:
             await _save_answer(
                 connection,
@@ -1883,6 +1924,16 @@ async def answer_question(
         return result
 
 
+def _read_trace(connection: Any, query_id: str) -> list[dict[str, Any]]:
+    try:
+        return load_trace(connection, query_id)
+    except Exception:
+        with contextlib.suppress(Exception):
+            connection.rollback()
+        logger.warning("retrieval trace unavailable")
+        return []
+
+
 async def _save_answer(
     connection: Any,
     result: Answer,
@@ -1894,19 +1945,23 @@ async def _save_answer(
     cited_hits: list[str],
 ) -> None:
     _persist(connection, result)
+    try:
+        if trace.candidates:
+            trace.mark_cited(cited_hits)
+            persist_trace(connection, uuid.UUID(str(result.query_id)), trace)
+            connection.commit()
+            result.trace = _read_trace(connection, str(result.query_id))
+    except Exception:  # the answer is already committed
+        with contextlib.suppress(Exception):
+            connection.rollback()
+        logger.warning("retrieval trace not stored")
+
     if result.metrics.get("refusal_cause") == "generation_unavailable":
         return
-    trace.mark_cited(cited_hits)
-    try:
-        persist_trace(connection, uuid.UUID(str(result.query_id)), trace)
-        connection.commit()
-        result.trace = load_trace(connection, str(result.query_id))
-    except Exception as exc:  # noqa: BLE001 - the answer is already recorded
-        connection.rollback()
-        logger.warning("retrieval trace not stored: %s", exc)
 
     # The cache carries the permalink, so only cache a persisted answer.
-    await _store_in_cache(result, cache_state)
+    if not result.refused:
+        await _store_in_cache(result, cache_state)
     await _extend_thread(result, turns, conversation_id)
 
 
@@ -2178,7 +2233,8 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     # no column is needed, because `retrieval_plan.question` has been recording
     # the issued form since the planner shipped.
     issued = str(plan.get("question") or "")
-    metrics = row[5] or {}
+    metrics = dict(row[5] or {})
+    metrics.pop("request_id", None)
     refused = row[3] in {"REFUSED", "FAILED"}
     refusal = "检索到的内容不足以回答这个问题" if refused else None
     if refused and metrics.get("refusal_cause") == "missing_followup_entity_evidence":
@@ -2268,7 +2324,7 @@ def load_conversation(connection: Any, query_id: str) -> dict[str, Any] | None:
     # Only the permalink carries the trace. The history list renders twenty
     # conversations and would pull forty candidate rows for each of them to
     # show something none of them displays.
-    conversation["trace"] = load_trace(connection, str(query_id))
+    conversation["trace"] = _read_trace(connection, str(query_id))
     return conversation
 
 
@@ -2435,6 +2491,11 @@ def _persist(connection: Any, answer: Answer) -> None:
     """
     query_id = uuid.uuid4()
     answer.query_id = str(query_id)
+    # Only the stored copy links to the relay. Keep request ids out of answer
+    # payloads, shared caches and public history. Non-HTTP runs have no id.
+    stored = dict(answer.metrics)
+    with contextlib.suppress(ValueError):
+        stored["request_id"] = str(uuid.UUID(current_request_id()))
     failed = answer.metrics.get("refusal_cause") == "generation_unavailable"
     status = "FAILED" if failed else "REFUSED" if answer.refused else "ANSWERED"
     with connection.cursor() as cursor:
@@ -2462,7 +2523,7 @@ def _persist(connection: Any, answer: Answer) -> None:
                         "thinking_enabled": answer.metrics.get("thinking_enabled", False),
                     }
                 ),
-                Json(answer.metrics),
+                Json(stored),
                 Json(answer.limitations),
             ),
         )

@@ -223,6 +223,8 @@ async def test_chinese_followup_preserves_evidence_scope(
     assert llm.summarize.await_count == (1 if expected is None else 2)
     if expected is None:
         assert answer.refused and answer.refusal_reason == "检索为空"
+        assert answer.metrics["execution"]["reason"] == "no_evidence"
+        assert answer.metrics["total_ms"] >= answer.metrics["retrieval_ms"]
         assert not answer.answer_markdown and not answer.citations
         service._persist.assert_called_once_with(replay, answer)  # type: ignore[attr-defined]
         transcript = conversation.put_transcript.await_args.args[2]  # type: ignore[attr-defined]

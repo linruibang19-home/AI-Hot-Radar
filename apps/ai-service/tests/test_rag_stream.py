@@ -92,6 +92,31 @@ async def test_disconnected_reader_cancels_the_answer_task(monkeypatch, caplog) 
     assert "client_cancelled" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("exception", "code"), [(RuntimeError, "stream_error"), (TimeoutError, "timeout")]
+)
+async def test_error_frames_and_logs_do_not_echo_exception_data(
+    monkeypatch, caplog, exception, code
+) -> None:
+    async def allow_quota(_request):
+        return None
+
+    async def fail(_question, **_kwargs):
+        raise exception("private provider text")
+
+    monkeypatch.setattr(api, "_enforce_quota", allow_quota)
+    monkeypatch.setattr(api, "_enforce_spend", lambda: None)
+    monkeypatch.setattr(api, "_clients", lambda: None)
+    monkeypatch.setattr(api, "_answer", fail)
+    response = await api.ask_stream(
+        api.AskRequest(question="private question"), Request({"type": "http", "headers": []})
+    )
+    frames = [frame async for frame in response.body_iterator]
+    assert len(frames) == 1 and frames[0].startswith("event: error")
+    assert json.loads(frames[0].split("data: ")[1])["code"] == code
+    assert "private" not in caplog.text + frames[0]
+
+
 # --- the stage reporter is optional ----------------------------------------
 
 

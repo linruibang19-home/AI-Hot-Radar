@@ -289,12 +289,26 @@ interface StageEvent {
 }
 
 type AskWindow = { from: string; to: string };
-type AskRequest = { question: string; window?: AskWindow };
+type AskRequest = {
+  question: string;
+  window?: AskWindow;
+  attempt?: { group: string; index: number };
+};
 type AskError = {
   message: string;
   retry?: AskRequest;
   stopped?: boolean;
 };
+
+// Only an explicit retry inherits this group. A resubmitted draft is a new
+// question, even when the wording and time range happen to match.
+export function nextAskAttempt(question: string, window?: AskWindow, previous?: AskRequest["attempt"]) {
+  const attempt = {
+    group: previous?.group ?? crypto.randomUUID?.() ?? "",
+    index: (previous?.index ?? 0) + 1,
+  };
+  return { question, window, attempt };
+}
 
 function windowLabel(window?: AskWindow) {
   if (!window) return "自动";
@@ -876,11 +890,13 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   async function ask(
     text: string,
     window?: AskWindow,
+    previous?: AskRequest["attempt"],
   ) {
     const trimmed = text.trim();
     if (trimmed.length < 2 || loading) return;
 
-    const request = { question: text, window };
+    const request = nextAskAttempt(text, window, previous);
+    const { attempt } = request;
     const { signal } = beginRequest();
     setError(null);
     setPending(request);
@@ -899,7 +915,11 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     try {
       const response = await fetch("/api/ask?stream=1", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-ahr-question-id": attempt.group,
+          "x-ahr-attempt": String(attempt.index),
+        },
         body: JSON.stringify({
           question: trimmed,
           ...(conversationId ? { conversationId } : {}),
@@ -1242,7 +1262,11 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 )}
               </div>
               {retry && (
-                <button type="button" className="chat-secondary" onClick={() => void ask(retry.question, retry.window)}>
+                <button
+                  type="button"
+                  className="chat-secondary"
+                  onClick={() => void ask(retry.question, retry.window, retry.attempt)}
+                >
                   重试
                 </button>
               )}
