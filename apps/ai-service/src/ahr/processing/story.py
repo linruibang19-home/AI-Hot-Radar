@@ -418,7 +418,7 @@ def cluster(
 
 
 def slugify(title: str, occurred: datetime | None) -> str:
-    """Stable, readable slug. Latin-only titles keep their words."""
+    """Mint a readable slug once, when a new Story is inserted."""
     normalized = normalize_title(title)
     latin = re.sub(r"[^a-z0-9]+", "-", normalized).strip("-")
     stem = latin[:60] if len(latin) >= 8 else ""

@@ -62,7 +62,20 @@ public class StoryRepository {
                       LIMIT :limit
                       """;
 
-    static final String DETAIL_FILTER = " WHERE st.slug = :slug AND " + PUBLIC_STORY;
+    // The original primary item follows its current group across later splits.
+    // Apply the normal visibility policy to the resolved story, never the alias.
+    static final String DETAIL_FILTER =
+            """
+             WHERE st.id = (
+                       SELECT CASE WHEN requested.status = 'MERGED'
+                                   THEN anchor.story_id ELSE requested.id END
+                         FROM story requested
+                         LEFT JOIN content_item anchor ON anchor.id = requested.primary_item_id
+                        WHERE requested.slug = :slug
+                          AND requested.status IN ('PUBLISHED', 'MERGED')
+                   ) AND
+            """
+                    + PUBLIC_STORY;
 
     static final String ITEMS_SQL =
             """
