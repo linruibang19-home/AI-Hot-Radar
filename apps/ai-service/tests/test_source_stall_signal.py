@@ -12,6 +12,8 @@ github_repo_activity——那个档位一个仓库就是一条活文档，恰好
 from __future__ import annotations
 
 import inspect
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from ahr.ingestion import health
@@ -60,6 +62,35 @@ def test_a_source_that_never_produced_is_reported() -> None:
 
 def test_nothing_stalled_reports_nothing() -> None:
     assert health.stalled_sources(_Connection([]), now=NOW) == []
+
+
+def test_stall_query_respects_both_operator_overrides_and_existing_content() -> None:
+    # Run the actual predicate in memory with V016's computed flag. Only the
+    # driver's named placeholders differ from PostgreSQL for this SELECT.
+    sql = health._STALLED.replace("%(cutoff)s", ":cutoff").replace("%(min_polls)s", ":min_polls")
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            CREATE TABLE source (id TEXT, priority TEXT, configured_enabled BOOLEAN,
+                operator_enabled BOOLEAN, effective_enabled BOOLEAN GENERATED ALWAYS AS
+                (coalesce(operator_enabled, configured_enabled)) STORED);
+            CREATE TABLE crawl_run(id INTEGER PRIMARY KEY, source_id TEXT, status TEXT,
+                started_at TEXT);
+            CREATE TABLE content_item(source_id TEXT);
+            INSERT INTO source VALUES ('paused','P0',1,0),('resumed','P0',0,1),
+                ('active','P0',1,NULL),('disabled','P0',0,NULL),('quiet','P0',1,NULL);
+            INSERT INTO content_item VALUES ('quiet');
+        """)
+        cutoff = NOW - health.NEVER_PRODUCED_AFTER
+        for _ in range(health.NEVER_PRODUCED_MIN_POLLS):
+            db.execute(
+                "INSERT INTO crawl_run(source_id,status,started_at) "
+                "SELECT id,'SUCCESS',? FROM source",
+                (cutoff.isoformat(),),
+            )
+        params = {"cutoff": cutoff.isoformat(), "min_polls": health.NEVER_PRODUCED_MIN_POLLS}
+        assert [row[0] for row in db.execute(sql, params)] == ["active", "resumed"]
+        db.execute("UPDATE source SET operator_enabled=NULL WHERE id='paused'")
+        assert [row[0] for row in db.execute(sql, params)] == ["active", "paused", "resumed"]
 
 
 def test_the_query_only_looks_at_sources_with_no_content_at_all() -> None:

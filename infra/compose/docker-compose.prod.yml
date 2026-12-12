@@ -351,9 +351,7 @@ services:
     healthcheck:
       disable: true
 
-  # Internal health and backup-age monitor. It has no Docker socket and cannot
-  # mutate the stack; after a bounded number of failures it posts a redacted
-  # event to the operator-provided HTTPS webhook.
+  # The monitor consumes the same observation as Core API. No archive access.
   monitor:
     <<: *default-logging
     image: ${IMAGE_REPO:-ghcr.io/linruibang19-home/ai-hot-radar}/ai-service:${IMAGE_TAG:-latest}
@@ -371,10 +369,9 @@ services:
       ALERT_FAILURE_THRESHOLD: ${ALERT_FAILURE_THRESHOLD:-3}
       MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-60}
       BACKUP_MAX_AGE_SECONDS: ${BACKUP_MAX_AGE_SECONDS:-93600}
-      BACKUP_DIR: /backups
     volumes:
       - ../scripts/monitor.py:/monitor.py:ro
-      - ./backups:/backups:ro
+      - backup_status:/run/ahr-backup-status:ro
     depends_on:
       core-api:
         condition: service_healthy
@@ -383,6 +380,8 @@ services:
       web:
         condition: service_healthy
       backup:
+        condition: service_started
+      backup-status:
         condition: service_started
     mem_limit: 96m
     restart: unless-stopped

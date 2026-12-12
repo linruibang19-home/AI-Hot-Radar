@@ -1,4 +1,4 @@
-"""Small production health monitor with bounded webhook alerts.
+"""Production health monitor with independent webhook and email delivery.
 
 It deliberately has no Docker socket and cannot restart or mutate services.
 Readiness, web liveness and backup freshness are enough to tell an operator
@@ -13,12 +13,16 @@ import logging
 import os
 import smtplib
 import ssl
+import stat
 import sys
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
+from http.client import HTTPException
 from pathlib import Path
 
 logging.basicConfig(
@@ -51,10 +55,14 @@ def _stalled_detail(body: bytes) -> str:
     """Name the sources rather than making an operator go and look."""
     try:
         rows = json.loads(body).get("stalled") or []
+        if not isinstance(rows, list) or any("error" in row for row in rows):
+            return "source_check_unavailable"
         ids = [str(row.get("source_id")) for row in rows if row.get("source_id")]
-    except (ValueError, AttributeError):
-        return "stalled"
-    return ("stalled: " + ", ".join(ids[:6]) + (" …" if len(ids) > 6 else "")) if ids else "stalled"
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        return "source_check_unavailable"
+    if not ids:
+        return "source_check_unavailable"
+    return "stalled: " + ", ".join(ids[:6]) + (" …" if len(ids) > 6 else "")
 
 
 def check_url(name: str, url: str, *, timeout: float = 5.0) -> Check:
@@ -67,34 +75,75 @@ def check_url(name: str, url: str, *, timeout: float = 5.0) -> Check:
         # `/health/sources` answers 503 *with a body* naming what is stalled.
         # urllib raises on 503, so the body has to be read from the exception.
         if name == "sources" and exc.code == 503:
-            return Check(name, False, _stalled_detail(exc.read()))
+            try:
+                return Check(name, False, _stalled_detail(exc.read(16 * 1024)))
+            except (OSError, HTTPException):
+                return Check(name, False, "http_503")
         return Check(name, False, f"http_{exc.code}")
-    except (OSError, urllib.error.URLError, TimeoutError) as exc:
+    except (OSError, HTTPException) as exc:
         return Check(name, False, type(exc).__name__)
 
 
-def check_backup(
-    directory: Path, *, max_age_seconds: int, now: float | None = None
-) -> Check:
-    dumps = list(directory.glob("ai_hot_radar-*.dump")) if directory.exists() else []
-    if not dumps:
-        return Check("backup", False, "missing")
-    newest = max(dumps, key=lambda path: path.stat().st_mtime)
-    age = int((time.time() if now is None else now) - newest.stat().st_mtime)
+STATUS_FILE = Path("/run/ahr-backup-status/status.json")
+STATUS_LIMIT = 1024
+VERIFY_GRACE_SECONDS = 240  # backup-status.py publishes UNVERIFIED while hashing.
+
+
+def _instant(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError
+    result = datetime.fromisoformat(value)
+    if result.tzinfo is None:
+        raise ValueError
+    return result.astimezone(UTC)
+
+
+def check_backup(path: Path, *, max_age_seconds: int, now: float | None = None) -> Check:
+    """Match BackupOverviewStatus's observation contract, then apply the backup age SLO."""
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return Check("backup", False, "status_unreadable")
+        with path.open("rb") as stream:
+            raw = stream.read(STATUS_LIMIT + 1)
+        if len(raw) > STATUS_LIMIT:
+            raise ValueError
+        record = json.loads(raw.decode("utf-8"))
+        if not isinstance(record, dict):
+            raise ValueError
+        observed = _instant(record["observedAt"])
+        status = record["checksumStatus"]
+        current = datetime.now(UTC) if now is None else datetime.fromtimestamp(now, UTC)
+        if observed > current + timedelta(seconds=5):
+            raise ValueError
+        if current - observed > timedelta(seconds=300):
+            return Check("backup", False, "status_stale")
+        if record["backupAt"] is None and status == "UNVERIFIED":
+            return Check("backup", False, "missing")
+        backup = _instant(record["backupAt"])
+        if backup > observed or status not in ("PASSED", "FAILED", "UNVERIFIED"):
+            raise ValueError
+    except FileNotFoundError:
+        return Check("backup", False, "status_missing")
+    except OSError:
+        return Check("backup", False, "status_unreadable")
+    except (ValueError, KeyError, OverflowError, RecursionError):
+        return Check("backup", False, "status_invalid")
+
+    age = (current - backup).total_seconds()
+    if status == "FAILED":
+        return Check("backup", False, "checksum_failed")
     if age > max_age_seconds:
-        return Check("backup", False, f"stale_{age}s")
-    if newest.stat().st_size == 0:
-        return Check("backup", False, "empty")
-    if not newest.with_suffix(newest.suffix + ".sha256").exists():
-        return Check("backup", False, "checksum_missing")
-    return Check("backup", True, f"age_{age}s")
+        return Check("backup", False, "stale")
+    if status == "UNVERIFIED":
+        return Check("backup", False, "checksum_unverified")
+    return Check("backup", True, f"age_{max(0, int(age))}s")
 
 
 def run_checks() -> list[Check]:
     checks = [check_url(name, url) for name, url in TARGETS.items()]
     checks.append(
         check_backup(
-            Path(os.environ.get("BACKUP_DIR", "/backups")),
+            STATUS_FILE,
             max_age_seconds=int(os.environ.get("BACKUP_MAX_AGE_SECONDS", "93600")),
         )
     )
@@ -113,7 +162,7 @@ def notify_webhook(message: str) -> bool:
     )
     try:
         with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 - operator URL
-            return 200 <= response.status < 300
+            return 200 <= int(response.status) < 300
     except (OSError, urllib.error.URLError, TimeoutError) as exc:
         logger.error("failed to deliver alert: %s", type(exc).__name__)
         return False
@@ -157,46 +206,102 @@ def notify_email(message: str) -> bool:
         return False
 
 
-def notify(message: str) -> bool:
-    configured = False
-    delivered = False
+def channels() -> dict[str, Callable[[str], bool]]:
+    configured: dict[str, Callable[[str], bool]] = {}
     if os.environ.get("ALERT_WEBHOOK_URL", "").strip():
-        configured = True
-        delivered = notify_webhook(message) or delivered
+        configured["webhook"] = notify_webhook
     if os.environ.get("ALERT_EMAIL_TO", "").strip():
-        configured = True
-        delivered = notify_email(message) or delivered
-    if not configured:
-        logger.error("no alert channel is configured; event=%s", message)
-    return delivered
+        configured["email"] = notify_email
+    return configured
+
+
+@dataclass
+class Delivery:
+    """Each channel can only recover an incident it actually received."""
+
+    alerted: bool = False
+    attempts: int = 0
+    retry_at: float = 0
+
+    def update(self, check: Check, channel: str, send: Callable[[str], bool], now: float) -> None:
+        needs_alert = not check.ok
+        if self.alerted == needs_alert:
+            self.attempts = 0
+            self.retry_at = 0
+            return
+        if now < self.retry_at:
+            return
+        event = "recovered" if check.ok else "alert"
+        message = f"AI Hot Radar {event}: {check.name}"
+        if not check.ok:
+            message += f" {check.detail}"
+        try:
+            delivered = send(message)
+        except (OSError, ValueError, HTTPException) as exc:
+            logger.error("notification error: channel=%s error=%s", channel, type(exc).__name__)
+            delivered = False
+        if delivered:
+            self.alerted = needs_alert
+            self.attempts = 0
+            self.retry_at = 0
+            logger.info("delivered: name=%s event=%s channel=%s", check.name, event, channel)
+            return
+        # Three attempts per burst. A continuing outage is rechecked after cooldown.
+        delay = (60, 120, 900)[self.attempts]
+        self.attempts = (self.attempts + 1) % 3
+        self.retry_at = now + delay
+        logger.error(
+            "not delivered: name=%s event=%s channel=%s retry_after=%ss",
+            check.name,
+            event,
+            channel,
+            delay,
+        )
+
+
+@dataclass
+class MonitorState:
+    failures: int = 0
+    verifying_since: float | None = None
+    deliveries: dict[str, Delivery] = field(default_factory=dict)
+
+    def update(self, check: Check, *, threshold: int, now: float) -> None:
+        if check.name == "backup" and check.detail == "checksum_unverified":
+            if self.verifying_since is None:
+                self.verifying_since = now
+            if now - self.verifying_since < VERIFY_GRACE_SECONDS:
+                return  # Neither a failure nor proof that a previous failure recovered.
+        else:
+            self.verifying_since = None
+
+        if check.ok:
+            self.failures = 0
+        else:
+            self.failures += 1
+            logger.warning(
+                "check failed: name=%s detail=%s consecutive=%s",
+                check.name,
+                check.detail,
+                self.failures,
+            )
+        for name, send in channels().items():
+            delivery = self.deliveries.setdefault(name, Delivery())
+            if check.ok or self.failures >= threshold or delivery.alerted:
+                delivery.update(check, name, send, now)
 
 
 def main() -> int:
     once = "--once" in sys.argv
     threshold = max(int(os.environ.get("ALERT_FAILURE_THRESHOLD", "3")), 1)
     interval = max(int(os.environ.get("MONITOR_INTERVAL_SECONDS", "60")), 10)
-    failures = {name: 0 for name in (*TARGETS, "backup")}
-    alerted: set[str] = set()
+    states = {name: MonitorState() for name in (*TARGETS, "backup")}
+    if not channels():
+        logger.error("no alert channel is configured")
 
     while True:
         checks = run_checks()
         for check in checks:
-            if check.ok:
-                if check.name in alerted:
-                    notify(f"AI Hot Radar recovered: {check.name}")
-                    alerted.remove(check.name)
-                failures[check.name] = 0
-            else:
-                failures[check.name] += 1
-                logger.warning(
-                    "check failed: name=%s detail=%s consecutive=%s",
-                    check.name,
-                    check.detail,
-                    failures[check.name],
-                )
-                if failures[check.name] >= threshold and check.name not in alerted:
-                    notify(f"AI Hot Radar alert: {check.name} {check.detail}")
-                    alerted.add(check.name)
+            states[check.name].update(check, threshold=threshold, now=time.monotonic())
 
         if once:
             return 0 if all(check.ok for check in checks) else 1

@@ -88,7 +88,7 @@ _STALLED = """
            min(cr.started_at) FILTER (WHERE cr.status = 'SUCCESS') AS first_success
       FROM source s
       JOIN crawl_run cr ON cr.source_id = s.id
-     WHERE s.configured_enabled
+     WHERE s.effective_enabled
        AND NOT EXISTS (SELECT 1 FROM content_item ci WHERE ci.source_id = s.id)
      GROUP BY s.id, s.priority
     HAVING count(cr.id) FILTER (WHERE cr.status = 'SUCCESS') >= %(min_polls)s
