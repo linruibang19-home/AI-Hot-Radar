@@ -103,6 +103,37 @@ describe("the ask relay carries the caller's address", () => {
   });
 });
 
+describe.each(["json", "stream"])("answer caching over %s", (mode) => {
+  it.each([
+    [undefined, "max-age=0"],
+    ["   ", "max-age=0"],
+    ["no-cache", "no-cache"],
+    ["max-age=0, No-Store", "max-age=0, No-Store"],
+  ])("keeps the caller's cache intent for %j", async (directive, expected) => {
+    const streaming = mode === "stream";
+    const answer = JSON.stringify({
+      metrics: { execution: { status: "cached", reason: "exact" } },
+      citations: [{ excerpt: "原文" }],
+    });
+    const payload = streaming ? `event: answer\ndata: ${answer}\n\n` : answer;
+    const relay = vi.fn<typeof fetch>(async () => new Response(payload));
+    vi.stubGlobal("fetch", relay);
+
+    const response = await POST(ask(
+      directive === undefined ? {} : { "Cache-Control": directive },
+      streaming ? new AbortController().signal : undefined,
+    ));
+    expect(await response.text()).toBe(payload);
+    expect(response.headers.get("cache-control")).toBe(
+      streaming ? "no-cache, no-transform" : "no-store",
+    );
+    const [url, init] = relay.mock.calls[0];
+    expect(new URL(String(url)).pathname).toBe(streaming ? "/rag/ask/stream" : "/rag/ask");
+    expect(init?.cache).toBe("no-store");
+    expect(new Headers(init?.headers).get("cache-control")).toBe(expected);
+  });
+});
+
 describe("a quota refusal reaches the reader as one", () => {
   it("relays the 429 and its reason rather than a generic failure", async () => {
     const spy = vi.fn(
