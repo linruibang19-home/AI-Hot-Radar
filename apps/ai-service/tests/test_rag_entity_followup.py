@@ -178,6 +178,15 @@ def _model(expected: Release | None) -> Mock:
     )
 
 
+@pytest.mark.parametrize("refresh", [True, False])
+async def test_refresh_marks_only_the_attempt_not_its_retrieval(replay, refresh) -> None:
+    answer = await _ask("前者有哪些新变化？", _model(JAVA), persist=False, bypass_cache=refresh)
+    assert answer.citations[0].excerpt == JAVA.passage
+    assert answer.metrics["cache"]["outcome"] == "miss"
+    assert answer.metrics["cache"]["bypassed"] is refresh
+    assert 0 <= answer.metrics["cache"]["lookup_ms"] <= answer.metrics["total_ms"]
+
+
 async def _ask(question: str, llm: Mock, **options) -> service.Answer:
     return await service.answer_question(
         question,

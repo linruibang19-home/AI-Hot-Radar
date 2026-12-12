@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AttemptActivity, CachePanel } from "@/features/operations/AttemptActivity";
 import { Clock, Notice, OperationsFrame } from "@/features/operations/OperationsFrame";
 import { fetchModelOperations, routeLabels } from "@/features/operations/model-operations-api";
 import type { ModelOperations } from "@/features/operations/model-operations-api";
@@ -53,19 +54,23 @@ function ModelSnapshot({ snapshot }: { snapshot: ModelOperations }) {
   return (
     <>
       <Notice tone={verdict.tone} title={summary} asOf={snapshot.asOf}>
-        近 {windowDays} 天共 {latency.samples} 轮计时样本，排除缓存复用。
+        近 {windowDays} 天共 {latency.samples} 轮计时样本，含主动刷新，排除缓存复用。
         {verdict.tone !== "neutral" && `告警阈值为 ${duration(latency.sloP95Ms)}。`}
         {verdict.tone === "neutral" && `至少需要 ${latency.minimumSamples} 轮才能判断是否超标。`}
       </Notice>
-      <section aria-labelledby="model-latency">
-        <div className="ops-heading">
-          <h2 id="model-latency">整轮耗时对比</h2>
-          <a href="/ops#latency-stages">查看分阶段耗时 →</a>
-        </div>
-        <div className="ops-sheet" data-tone={verdict.tone}>
-          <LatencyChart latency={latency} />
-        </div>
-      </section>
+      <div className="ops-performance">
+        <CachePanel counts={snapshot.cacheCounts} days={windowDays} />
+        <section aria-labelledby="model-latency">
+          <div className="ops-heading">
+            <h2 id="model-latency">整轮耗时对比</h2>
+            <a href="/ops#latency-stages">查看分阶段耗时 →</a>
+          </div>
+          <div className="ops-sheet" data-tone={verdict.tone}>
+            <LatencyChart latency={latency} />
+          </div>
+        </section>
+      </div>
+      <AttemptActivity traces={snapshot.traces} />
       <section aria-labelledby="model-configuration">
         <div className="ops-heading">
           <h2 id="model-configuration">配置与实际出答</h2>

@@ -103,6 +103,8 @@ async def test_a_replay_keeps_this_readers_question_and_time(monkeypatch) -> Non
 
     assert answer.question == question
     assert 0 <= answer.metrics["total_ms"] < 999999
+    assert answer.metrics["cache"]["bypassed"] is False
+    assert 0 <= answer.metrics["cache"]["lookup_ms"] <= answer.metrics["total_ms"]
     assert "retrieval_ms" not in answer.metrics and "stages_ms" not in answer.metrics
     assert "ms" not in answer.metrics.get("numeric_audit", {})
     assert answer.metrics["execution"] == {
@@ -153,6 +155,9 @@ async def test_cache_trace_unavailable_still_commits_this_attempt(monkeypatch) -
     connection.rollback.assert_called_once()
     params = connection.cursor.return_value.__enter__.return_value.execute.call_args.args[1]
     stored = params[7].obj
+    assert stored["cache"]["bypassed"] is False
+    assert stored["cache"]["outcome"] == "exact"
+    assert stored["cache"]["replayOf"] == old_id
     assert stored["request_id"] == request_id
     assert request_id not in str(result.as_dict())
     row = (
