@@ -1276,6 +1276,7 @@ async def answer_question(
                 else None
             )
 
+        cache_started = time.monotonic()
         cached, cache_state = await _from_cache(
             connection,
             question,
@@ -1290,6 +1291,15 @@ async def answer_question(
             required_release_version=required_release_version,
             brief_plan=brief_plan,
         )
+        # Lookup may prepare the query vector even on bypass. Measure this turn
+        # only and keep the existing miss/hit semantics for latency consumers.
+        cache_metrics = (
+            cached.metrics.setdefault("cache", {})
+            if cached is not None
+            else cache_state.as_metrics()
+        )
+        cache_metrics["bypassed"] = bypass_cache
+        cache_metrics["lookup_ms"] = int((time.monotonic() - cache_started) * 1000)
         if cached is not None:
             # A cache hit is still a turn. It used to return here untouched,
             # which meant a follow-up served from cache never reached
@@ -1347,7 +1357,7 @@ async def answer_question(
             result.question = asked
             result.rewritten_question = rewritten
             result.conversation_id = conversation_id
-            result.metrics["cache"] = cache_state.as_metrics()
+            result.metrics["cache"] = cache_metrics
             _finish(result, started, trace)
             if persist:
                 await _save_answer(
@@ -1377,7 +1387,7 @@ async def answer_question(
             required_release_version=required_release_version,
             corpus_cutoff=corpus_cutoff,
         )
-        metrics["cache"] = cache_state.as_metrics()
+        metrics["cache"] = cache_metrics
         step = time.monotonic()
         daily_brief = bool(
             retrieval_plan.time_range and retrieval_plan.time_range.basis == "published_time"
