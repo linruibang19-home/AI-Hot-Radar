@@ -267,8 +267,8 @@ for (const width of [1440, 1920]) {
     const navigation = sidebar.getByRole("link", { name: "全部 AI 动态" });
     await expect(navigation).toHaveCSS("color", "rgb(63, 66, 71)");
     await expect(navigation).toHaveCSS("font-weight", "550");
-    await expect(sidebar.getByRole("link", { name: "AI 问答" })).toHaveCSS("font-weight", "700");
-    await expect(sidebar.getByRole("navigation", { name: "工程导航" })).toHaveCSS("border-top-width", "1px");
+    await expect(sidebar.getByRole("link", { name: "RAG 问答" })).toHaveCSS("font-weight", "700");
+    await expect(sidebar.getByRole("navigation", { name: "运维导航" })).toHaveCSS("border-top-width", "1px");
     expect(await rail.evaluate((el) => getComputedStyle(el).backgroundColor))
       .not.toEqual(await readingPanel.evaluate((el) => getComputedStyle(el).backgroundColor));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

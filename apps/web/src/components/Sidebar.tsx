@@ -98,7 +98,7 @@ const SECTIONS: { label: string; entries: NavEntry[] }[] = [
       { href: "/stories", label: "事件追踪", icon: "story" },
       { href: "/reports", label: "AI 日报", icon: "report" },
       { href: "/topics", label: "主题地图", icon: "topics" },
-      { href: "/ask", label: "AI 问答", icon: "ask" },
+      { href: "/ask", label: "RAG 问答", icon: "ask" },
     ],
   },
   {

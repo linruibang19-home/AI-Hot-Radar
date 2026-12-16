@@ -34,7 +34,7 @@ export function BackLink({ href, children }: { href: string; children: string })
       if (from.origin !== window.location.origin) return;
       if (from.pathname === window.location.pathname) return;
       setCameFromSite(true);
-      if (from.pathname.startsWith("/ask")) setLabel("返回问答");
+      if (from.pathname.startsWith("/ask")) setLabel("返回 RAG 问答");
     } catch {
       /* malformed referrer: fall back to the fixed destination */
     }

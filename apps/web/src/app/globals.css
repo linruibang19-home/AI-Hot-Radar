@@ -1157,7 +1157,7 @@ summary:focus-visible {
      because a permanent grey bar under seven pills is noise on a phone.
      Hiding it without any other cue was the mistake: measured at 375px the
      strip holds 651px of content in 351px, so 精选 / 全部 AI 动态 / 热点榜 /
-     事件追踪 are visible and AI 日报 / 主题地图 / **AI 问答** are not — the
+     事件追踪 are visible and AI 日报 / 主题地图 / **RAG 问答** are not — the
      RAG feature this project is built around, reachable only by guessing that
      the row swipes.
 

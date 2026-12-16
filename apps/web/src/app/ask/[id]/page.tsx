@@ -38,10 +38,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const conversation = await load(id);
-  if (!conversation) return { title: "问答记录" };
+  if (!conversation) return { title: "RAG 问答记录" };
 
   return {
-    title: conversation.question ?? "问答记录",
+    title: conversation.question ?? "RAG 问答记录",
     description: conversation.refused
       ? "证据不足，本站拒绝回答这个问题。"
       : conversation.answerMarkdown.replace(/[[\]*#]/g, "").slice(0, 140),
@@ -56,8 +56,8 @@ export default async function AskPermalinkPage({ params }: { params: Promise<{ i
   return (
     <>
       <header className="page-head">
-        <BackLink href="/ask">返回问答</BackLink>
-        <h1 className="page-title">问答记录</h1>
+        <BackLink href="/ask">返回 RAG 问答</BackLink>
+        <h1 className="page-title">RAG 问答记录</h1>
         <p className="page-subtitle">引用和检索范围来自这次已保存的回答。</p>
       </header>
 
