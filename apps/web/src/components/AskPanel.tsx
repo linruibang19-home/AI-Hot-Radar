@@ -5,6 +5,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
 import { dayKey, formatDate } from "@/lib/datetime";
+import { ReadError, readJson, record, records } from "@/lib/public-read";
+import { savedAnswer } from "@/lib/ask-history";
 
 /**
  * The saved transcript is append-only. In-flight requests live beside it.
@@ -146,6 +148,19 @@ export interface AnswerPayload {
 }
 
 /** One thread in the conversation list. */
+async function readTurns(id: string, signal: AbortSignal) {
+  const { turns } = await readJson<{ turns: AnswerPayload[] }>(
+    `/api/ask?conversation=${encodeURIComponent(id)}`,
+    (body) => record(body) && records(body.turns) && body.turns.every(savedAnswer), true, signal,
+  );
+  return turns;
+}
+
+function historyMessage(error: unknown) {
+  if (error instanceof ReadError && error.kind === "missing") return "这段对话不存在。";
+  return error instanceof ReadError && error.kind === "timeout" ? "读取超时。" : "暂时无法读取。";
+}
+
 interface ThreadSummary {
   conversationId: string;
   title: string;
@@ -502,7 +517,7 @@ function ChatTurn({
     <article className={`chat-turn${isLatest ? " is-latest" : ""}`}>
       <header className="chat-ask">
         <h2 className="chat-question">{turn.question}</h2>
-        {turn.askedAt && <time className="chat-time">{formatDate(turn.askedAt)}</time>}
+        {turn.askedAt && <time className="chat-time" dateTime={turn.askedAt}>提问于 {formatDate(turn.askedAt)}</time>}
       </header>
 
       <div className="chat-reply">
@@ -739,6 +754,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // answer and its citations. A disconnected turn leaves no partial answer.
   const [streamed, setStreamed] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [listStatus, setListStatus] = useState<"loading" | "ready" | "timeout" | "unavailable">("loading");
+  const [threadFailure, setThreadFailure] = useState<{ id: string; message: string } | null>(null);
+  const listRequest = useRef<AbortController | null>(null);
   const [answerWindowDraft, setAnswerWindowDraft] = useState<AskWindow | null>(null);
   const [rangeEditor, setRangeEditor] = useState<AskWindow | null>(null);
   const rangeEditorId = useId();
@@ -756,6 +774,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
 
   const beginRequest = useCallback(() => {
     conversationRequest.current?.abort();
+    setThreadFailure(null);
     const controller = new AbortController();
     conversationRequest.current = controller;
     return controller;
@@ -764,11 +783,20 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   useEffect(() => () => conversationRequest.current?.abort(), []);
 
   const loadThreads = useCallback(() => {
-    fetch("/api/ask?threads=1")
-      .then((r) => r.json())
-      .then((body) => setThreads((body.threads ?? []) as ThreadSummary[]))
-      .catch(() => {
-        /* the conversation list is an enhancement; asking works without it */
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    setListStatus("loading");
+    void readJson<{ threads: ThreadSummary[] }>("/api/ask?threads=1",
+      (body) => record(body) && records(body.threads), false, controller.signal)
+      .then(({ threads }) => {
+        if (controller.signal.aborted) return;
+        setThreads(threads);
+        setListStatus("ready");
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setListStatus(error instanceof ReadError && error.kind === "timeout" ? "timeout" : "unavailable");
       });
   }, []);
 
@@ -785,21 +813,27 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     if (!stored || initial) return;
 
     const controller = beginRequest();
-    fetch(`/api/ask?conversation=${encodeURIComponent(stored)}`, {
-      signal: controller.signal,
-    })
-      .then((response) => response.json())
-      .then((data) => {
-        const restored: AnswerPayload[] = data.turns ?? [];
-        if (controller.signal.aborted || restored.length === 0) return;
+    const id = stored;
+    readTurns(id, controller.signal)
+      .then((restored) => {
+        if (controller.signal.aborted) return;
+        if (!restored.length) {
+          setThreadFailure({ id, message: "上次对话暂无记录。" });
+          return;
+        }
         setTurns(restored);
-        setConversationId(stored);
+        setConversationId(id);
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        if (!controller.signal.aborted) setThreadFailure({ id, message: historyMessage(error) });
+      });
     return () => controller.abort();
   }, [beginRequest, initial]);
 
-  useEffect(loadThreads, [loadThreads]);
+  useEffect(() => {
+    loadThreads();
+    return () => listRequest.current?.abort();
+  }, [loadThreads]);
 
   const roundCount = turns.length + Number(loading);
   const roundIndex = selectedTurn ?? roundCount - 1;
@@ -835,6 +869,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   }
 
   function startFresh() {
+    setThreadFailure(null);
     conversationRequest.current?.abort();
     conversationRequest.current = null;
     setConversationId(null);
@@ -859,13 +894,12 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     if (loading) return;
     const { signal } = beginRequest();
     try {
-      const response = await fetch(
-        `/api/ask?conversation=${encodeURIComponent(id)}`,
-        { signal },
-      );
-      const data = await response.json();
-      const restored: AnswerPayload[] = data.turns ?? [];
-      if (signal.aborted || restored.length === 0) return;
+      const restored = await readTurns(id, signal);
+      if (signal.aborted) return;
+      if (!restored.length) {
+        setThreadFailure({ id, message: "这段对话暂无记录。" });
+        return;
+      }
       setTurns(restored);
       setConversationId(id);
       setSelectedTurn(null);
@@ -882,8 +916,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       }
       reading.current?.scrollTo({ top: 0 });
       inputRef.current?.focus({ preventScroll: true });
-    } catch {
-      if (!signal.aborted) setError({ message: "这段对话没能打开，请重试" });
+    } catch (error) {
+      if (!signal.aborted) setThreadFailure({ id, message: historyMessage(error) });
     }
   }
 
@@ -1055,10 +1089,28 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
           type="button"
           className="chat-new"
           onClick={startFresh}
-          disabled={turns.length === 0 && !pending && !error}
+          disabled={turns.length === 0 && !pending && !error && !threadFailure}
         >
           <span aria-hidden="true">+</span> 新建对话
         </button>
+        {threadFailure && (
+          <p className="history-notice" role="alert">
+            {threadFailure.message} <button className="read-retry" type="button" disabled={loading}
+              onClick={() => void resume(threadFailure.id)}>重新打开</button>
+          </p>
+        )}
+        {listStatus !== "ready" && (
+          <p className="history-notice" role="status">
+            {listStatus === "loading" ? "正在读取公开对话…" : listStatus === "timeout" ? "列表读取超时。" : "暂时无法读取列表。"}
+            {listStatus !== "loading" && (
+              <>
+                {threads.length > 0 && "当前显示上次读取的列表。"}
+                <button className="read-retry" type="button" onClick={loadThreads}>重试列表</button>
+              </>
+            )}
+          </p>
+        )}
+        {listStatus === "ready" && !otherThreads.length && <p className="history-notice">暂无其他公开对话</p>}
         {otherThreads.length > 0 && (
           <details
             className="ask-history"
@@ -1083,7 +1135,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                     <span className="ask-history-q">{row.title}</span>
                     <span className="ask-history-meta">
                       {row.turns} 轮
-                      {row.lastAskedAt && ` · ${formatDate(row.lastAskedAt)}`}
+                      {row.lastAskedAt && ` · 最后提问 ${formatDate(row.lastAskedAt)}`}
                     </span>
                   </button>
                 </li>

@@ -2,6 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchOperationsOverview } from "@/features/operations/overview-api";
 import OperationsOverviewPage from "./page";
+import { retryOverview } from "./actions";
+import { revalidatePath } from "next/cache";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 vi.mock("@/features/operations/overview-api", async (original) => ({
   ...await original<typeof import("@/features/operations/overview-api")>(),
@@ -14,6 +18,50 @@ const loadSnapshot = vi.mocked(fetchOperationsOverview);
 beforeEach(() => loadSnapshot.mockReset());
 
 describe("生产概览首屏", () => {
+  const current = {
+    asOf, crawl: { succeeded: 10, failed: 0, latestCompletedAt: asOf },
+    dailyReport: { periodKey: "2026-12-11", publishedAt: asOf },
+    backup: { backupAt: asOf, checksumStatus: "PASSED" },
+    rag: { status: "ANSWERED", model: "Demo", completedAt: asOf, cacheReplay: false },
+  } as const;
+
+  it.each(["ANSWERED", "FAILED"] as const)("shows old %s as history, without a present-tense verdict", async (status) => {
+    const completedAt = "2026-12-08T07:00:00Z";
+    loadSnapshot.mockResolvedValue({ state: "ready", snapshot: {
+      ...current, rag: { ...current.rag, status, completedAt },
+    } });
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    expect(html).toContain("近 72 小时无新样本");
+    expect(html).toContain(status === "ANSWERED" ? "上次已回答" : "上次问答失败");
+    expect(html).toContain(completedAt);
+    expect(html).not.toMatch(/最近执行记录正常|优先查看问答/);
+  });
+
+  it("keeps the snapshot time visible without green verdicts when the read failed", async () => {
+    loadSnapshot.mockResolvedValue({ state: "stale", snapshot: current });
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    expect(html).toContain("上次快照");
+    expect(html).toContain(">重试</button>");
+    expect(html).toContain(asOf);
+    expect(html).not.toMatch(/正常|data-tone="healthy"/);
+  });
+
+  it("retries through the shared cooldown and refreshes only the overview", async () => {
+    loadSnapshot.mockResolvedValue({ state: "ready", snapshot: current });
+    await retryOverview();
+    expect(loadSnapshot).toHaveBeenCalledWith({ retry: true });
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/operations");
+  });
+
+  it("keeps old checksums visible but does not treat them as a recent backup", async () => {
+    loadSnapshot.mockResolvedValue({ state: "ready", snapshot: {
+      ...current, backup: { ...current.backup, backupAt: "2026-12-09T00:00:00Z" },
+    } });
+    const html = renderToStaticMarkup(await OperationsOverviewPage());
+    expect(html).toContain("超过 26 小时未更新");
+    expect(html).not.toContain("最近执行记录正常");
+  });
+
   it("keeps public navigation available during an upstream failure", async () => {
     loadSnapshot.mockResolvedValue({ state: "unavailable" });
     const html = renderToStaticMarkup(await OperationsOverviewPage());

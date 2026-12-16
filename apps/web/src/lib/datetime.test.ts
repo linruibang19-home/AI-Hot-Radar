@@ -46,6 +46,10 @@ describe("formatTime", () => {
 });
 
 describe("formatPublicationTime", () => {
+  it("uses the observed time for undated papers without claiming publication", () => {
+    expect(formatPublicationTime("arxiv-cs-lg", null, "2026-08-12T04:29:00Z")).toBe("12:29");
+  });
+
   it("does not invent minute precision for arXiv daily batches", () => {
     expect(formatPublicationTime("arxiv-cs-lg", "2026-08-12T04:00:00Z")).toBe("当日发布");
   });

@@ -1,3 +1,4 @@
+import { forMetadata, withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 import { cache } from "react";
 
@@ -28,14 +29,14 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const found = await findTopic(slug);
+  const found = await forMetadata(findTopic(slug));
   return {
     title: found?.topic.name ?? slug,
     description: found?.topic.description ?? undefined,
   };
 }
 
-export default async function TopicDetail({
+async function TopicDetail({
   params,
   searchParams,
 }: {
@@ -111,3 +112,5 @@ export default async function TopicDetail({
     </>
   );
 }
+
+export default withPublicRead(TopicDetail);

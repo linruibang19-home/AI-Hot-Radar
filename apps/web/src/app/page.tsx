@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import { dayKey, formatPublicationTime, formatToday } from "@/lib/datetime";
 import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
 import { HotList } from "@/components/HotList";
@@ -43,7 +44,7 @@ interface SearchParams {
   q?: string;
 }
 
-export default async function Home({
+async function Home({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -110,11 +111,7 @@ export default async function Home({
       {selected.length === 0 ? (
         <div className="empty">
           {category === "all" ? (
-            <>
-              尚未生成精选。请先运行：
-              <br />
-              <code>docker compose exec ai-service python -m ahr.cli select</code>
-            </>
+            "近 7 天暂无精选内容。"
           ) : (
             <>「{activeLabel ?? category}」分类下暂无精选内容，换一个分类看看。</>
           )}
@@ -145,3 +142,5 @@ export default async function Home({
     </>
   );
 }
+
+export default withPublicRead(Home);

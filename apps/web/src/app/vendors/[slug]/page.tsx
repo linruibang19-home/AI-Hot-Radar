@@ -1,3 +1,4 @@
+import { forMetadata, withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 import { cache } from "react";
 
@@ -60,14 +61,14 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const vendor = await findVendor(slug);
+  const vendor = await forMetadata(findVendor(slug));
   return {
     title: vendor?.name ?? slug,
     description: vendor?.description ?? undefined,
   };
 }
 
-export default async function VendorDetail({
+async function VendorDetail({
   params,
   searchParams,
 }: {
@@ -174,3 +175,5 @@ export default async function VendorDetail({
     </>
   );
 }
+
+export default withPublicRead(VendorDetail);

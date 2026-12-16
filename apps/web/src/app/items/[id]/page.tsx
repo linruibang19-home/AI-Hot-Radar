@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import { formatDateTime } from "@/lib/datetime";
 
 import { BackLink } from "@/components/BackLink";
@@ -16,7 +17,7 @@ function hostOf(url: string): string {
   }
 }
 
-export default async function ItemDetail({
+async function ItemDetail({
   params,
 }: {
   params: Promise<{ id: string }>;
@@ -39,6 +40,7 @@ export default async function ItemDetail({
 
       <div className="card-meta" style={{ marginBottom: 18 }}>
         <span>{item.source.name}</span>
+        <span>{item.publishedAt ? "发布于" : "收录于"} {formatDateTime(item.publishedAt ?? item.observedAt)}</span>
         {item.source.tier === "primary" && <span className="tag tag-primary">一手来源</span>}
         {item.contentType && (
           <span className="tag">
@@ -109,3 +111,5 @@ export default async function ItemDetail({
     </>
   );
 }
+
+export default withPublicRead(ItemDetail);

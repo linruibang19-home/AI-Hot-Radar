@@ -1,3 +1,4 @@
+import { forMetadata, withPublicRead } from "@/lib/read-page";
 import { formatDate, formatDateTime } from "@/lib/datetime";
 import Link from "next/link";
 
@@ -23,11 +24,11 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const detail = await fetchStory(slug);
+  const detail = await forMetadata(fetchStory(slug));
   return { title: detail?.story.title ?? "事件" };
 }
 
-export default async function StoryPage({
+async function StoryPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
@@ -100,6 +101,7 @@ export default async function StoryPage({
               <article className="card">
                 <header className="card-head">
                   <span className="card-source">{entry.sourceName}</span>
+                  {!entry.publishedAt && entry.observedAt && <span className="tag">按收录时间</span>}
                   {entry.relationType === "PRIMARY" && (
                     <span className="tag tag-primary">主来源</span>
                   )}
@@ -135,3 +137,5 @@ export default async function StoryPage({
     </>
   );
 }
+
+export default withPublicRead(StoryPage);

@@ -4,6 +4,7 @@ import { Clock, Notice, OperationsFrame } from "@/features/operations/Operations
 import { fetchModelOperations, routeLabels } from "@/features/operations/model-operations-api";
 import type { ModelOperations } from "@/features/operations/model-operations-api";
 import { latencyVerdict } from "@/features/operations/status";
+import { RetryRead } from "@/components/ReadFailure";
 
 export const metadata: Metadata = { title: "运维状态 · 问答运行", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -102,7 +103,7 @@ export default async function ModelOperationsPage() {
   return (
     <OperationsFrame page="models">
       {result.state === "ready" ? <ModelSnapshot snapshot={result.snapshot} /> : (
-        <Notice tone="neutral" title="暂时无法读取模型运行数据" />
+        <Notice tone="neutral" title="暂时无法读取模型运行数据" action={<RetryRead />} />
       )}
     </OperationsFrame>
   );

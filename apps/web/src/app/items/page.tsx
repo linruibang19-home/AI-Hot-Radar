@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 
 import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
@@ -18,7 +19,7 @@ interface SearchParams {
   category?: string;
 }
 
-export default async function ItemsPage({
+async function ItemsPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -82,3 +83,5 @@ export default async function ItemsPage({
     </>
   );
 }
+
+export default withPublicRead(ItemsPage);

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { readResponse } from "@/lib/public-read";
 
 import { fetchItems } from "@/lib/api";
 
@@ -24,17 +24,11 @@ export async function GET(request: Request) {
     ? Math.min(Math.max(Math.trunc(requested), 1), MAX_LIMIT)
     : 25;
 
-  const page = await fetchItems({
+  return readResponse(fetchItems({
     limit,
     cursor: params.get("cursor") ?? undefined,
     q: params.get("q") ?? undefined,
     contentType: params.get("contentType") ?? undefined,
     day: params.get("day") ?? undefined,
-  });
-
-  return NextResponse.json(page, {
-    // The feed changes hourly and the caller is paginating through it; a cached
-    // page here would hand out stale cursors.
-    headers: { "cache-control": "no-store" },
-  });
+  }));
 }

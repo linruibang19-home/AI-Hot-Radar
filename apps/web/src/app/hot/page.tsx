@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 
 import { HotList } from "@/components/HotList";
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function HotPage() {
+async function HotPage() {
   const items = await fetchHot(30);
 
   return (
@@ -26,9 +27,7 @@ export default async function HotPage() {
 
       {items.length === 0 ? (
         <div className="empty">
-          尚未计算热度。请先运行：
-          <br />
-          <code>docker compose exec ai-service python -m ahr.cli heat</code>
+          暂时没有上榜内容。
         </div>
       ) : (
         <HotList items={items} limit={30} showMore={false} />
@@ -44,3 +43,5 @@ export default async function HotPage() {
     </>
   );
 }
+
+export default withPublicRead(HotPage);

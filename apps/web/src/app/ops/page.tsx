@@ -1,4 +1,6 @@
 import { fetchRagStats } from "@/lib/rag-stats";
+import { record, records } from "@/lib/public-read";
+import { withPublicRead } from "@/lib/read-page";
 
 import type { Metadata } from "next";
 
@@ -155,33 +157,18 @@ const SLO_LABELS = {
   insufficient_data: "样本不足",
 } as const;
 
-async function load(): Promise<Stats | null> {
-  try {
-    const response = await fetchRagStats();
-    if (!response.ok) return null;
-    return (await response.json()) as Stats;
-  } catch {
-    return null;
-  }
-}
-
 function ms(value: number) {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${value}ms`;
 }
 
-export default async function OpsPage() {
-  const stats = await load();
-
-  if (!stats) {
-    return (
-      <>
-        <header className="page-head">
-          <h1 className="page-title">运行状态</h1>
-        </header>
-        <div className="empty">暂时读不到运行统计。</div>
-      </>
-    );
-  }
+export default withPublicRead(async function OpsPage() {
+  const stats = await fetchRagStats<Stats>((body) =>
+    record(body) && record(body.cost) && records(body.cost.operations)
+    && typeof body.cost.servingCny === "number" && typeof body.cost.evaluationCny === "number"
+    && record(body.latency) && records(body.latency.stages)
+    && record(body.cache) && record(body.cache.counts) && record(body.corpus)
+    && record(body.retrieval) && records(body.retrieval.outcomes),
+  );
 
   const { cost, latency, corpus, cache, retrieval } = stats;
   const slowestStage = latency.stages
@@ -605,4 +592,4 @@ export default async function OpsPage() {
       </section>
     </>
   );
-}
+});

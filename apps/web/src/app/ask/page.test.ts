@@ -14,5 +14,7 @@ it("keeps the RAG name consistent across the existing ask route, heading and pag
   const sidebar = renderToStaticMarkup(createElement(Sidebar));
   expect(sidebar).toMatch(/<a [^>]*href="\/ask"[^>]*>.*?RAG 问答.*?<\/a>/);
   expect(metadata.title).toBe("RAG 问答");
+  expect(metadata.robots).toMatchObject({ index: false });
+  expect(renderToStaticMarkup(createElement(AskPage))).toContain("问题和回答对所有访客公开");
   expect(renderToStaticMarkup(createElement(AskPage))).toMatch(/<h1[^>]*>RAG 问答<\/h1>/);
 });

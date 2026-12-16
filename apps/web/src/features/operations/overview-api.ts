@@ -54,4 +54,12 @@ function isSnapshot(value: unknown): value is OverviewSnapshot {
     )) && isBackup(backup);
 }
 
-export const fetchOperationsOverview = operationsReader("overview", isSnapshot);
+export const fetchOperationsOverview = operationsReader("overview", isSnapshot, { retainLastSuccess: true });
+
+// The API supplies the most recent completed turn, not a health probe or a count.
+// Compare against the snapshot clock, never against a visitor's local clock.
+export function recentTurn({ asOf, rag }: OverviewSnapshot): boolean {
+  if (!rag) return false;
+  const age = Date.parse(asOf) - Date.parse(rag.completedAt);
+  return age >= 0 && age < 72 * 60 * 60 * 1000;
+}

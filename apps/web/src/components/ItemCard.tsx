@@ -37,6 +37,7 @@ export function ItemCard({
     <article className="card">
       <header className="card-head">
         <span className="card-source">{item.source.name}</span>
+        {!item.publishedAt && <span className="tag">按收录时间</span>}
         {item.source.tier === "primary" && <span className="tag tag-primary">一手来源</span>}
         {curated && <span className="tag tag-curated">✦ 精选</span>}
         {item.contentType && (

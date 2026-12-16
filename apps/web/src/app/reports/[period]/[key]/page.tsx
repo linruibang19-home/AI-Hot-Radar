@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import { notFound } from "next/navigation";
 
 import { ReportWorkspace } from "@/components/ReportWorkspace";
@@ -5,7 +6,7 @@ import { fetchReport, fetchReports, normalisePeriod } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-export default async function ReportPage({
+async function ReportPage({
   params,
 }: {
   params: Promise<{ period: string; key: string }>;
@@ -29,3 +30,5 @@ export default async function ReportPage({
 
   return <ReportWorkspace period={period} reports={reports} report={report} />;
 }
+
+export default withPublicRead(ReportPage);

@@ -4746,10 +4746,24 @@ summary:focus-visible {
 
 }
 
-/* Qualifiers, not headlines.
-   Filled chips at 14px next to a 12px grey publisher name made the metadata
-   the loudest thing on the card. These say what *kind* of item it is; the
-   publisher says whose it is, and that is the one a reader scans for. */
+.history-notice {
+  margin: 12px 6px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.read-retry {
+  border: 0;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Keep qualifiers quieter than the publisher name. */
 .tag {
   border-radius: 999px;
   background: transparent;

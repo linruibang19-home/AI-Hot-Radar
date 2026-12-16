@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import { formatDate } from "@/lib/datetime";
 import Link from "next/link";
 
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function StoriesPage() {
+async function StoriesPage() {
   // A one-item Story is an internal grouping identity, not a separate reader
   // experience. The public page only exposes events that actually have more
   // than one independent publisher behind them.
@@ -76,3 +77,5 @@ export default async function StoriesPage() {
     </>
   );
 }
+
+export default withPublicRead(StoriesPage);

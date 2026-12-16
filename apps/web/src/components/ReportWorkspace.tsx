@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { ReportSubscribe } from "@/components/ReportSubscribe";
+import { formatDateTime } from "@/lib/datetime";
 
 import {
   REPORT_PERIODS,
@@ -292,7 +293,8 @@ function ReportPaper({ report, period }: { report: ReportDetail; period: ReportP
           总述由 {report.modelName ?? "确定性模板"} 生成；条目来自已保存的精选与 Story，事实以原文为准。
         </span>
         <span>
-          生成于 {new Date(report.generatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}
+          {report.publishedAt ? `发布于 ${formatDateTime(report.publishedAt)}` : "发布时间未记录"}
+          {" · "}生成于 {formatDateTime(report.generatedAt)}
           {report.promptVersion ? ` · ${report.promptVersion}` : ""}
         </span>
       </footer>

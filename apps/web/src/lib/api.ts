@@ -5,6 +5,7 @@
  * must not reach past the API), so these run during SSR only.
  */
 
+import { nullableDetail, readJson, record, records } from "./public-read";
 import { dayKey } from "@/lib/datetime";
 
 const API_BASE_URL = process.env.API_BASE_URL ?? "http://core-api:8080";
@@ -63,34 +64,26 @@ export interface TopicRef {
   confidence?: number;
 }
 
-const EMPTY_PAGE: ItemPage = { data: [], page: { nextCursor: null, hasMore: false } };
+// core-api owns the cache. Failure never substitutes a valid empty list or a zero count.
+function getJson<T>(path: string, validate: (body: unknown) => boolean = records) {
+  return readJson<T>(API_BASE_URL + path, validate);
+}
 
-async function getJson<T>(path: string, fallback: T): Promise<T> {
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      // Deliberately uncached at this layer.
-      //
-      // `next: { revalidate: 60 }` was serving stale responses long past the
-      // window — after the pipeline rewrote every recommendation reason, the
-      // site kept rendering the old text until the container was restarted.
-      // Two caches over the same data meant the outer one could not be
-      // invalidated by anything the backend did.
-      //
-      // core-api already caches these reads in Redis with explicit TTLs
-      // (selected 5min / topics 10min / stats 2min), so one layer is enough and
-      // flushing Redis is now sufficient to refresh the site.
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      console.error(`core-api ${path} responded ${response.status}`);
-      return fallback;
-    }
-    return (await response.json()) as T;
-  } catch (error) {
-    // A degraded API must render an empty state, not a 500 page.
-    console.error(`core-api ${path} unreachable:`, error);
-    return fallback;
-  }
+function detail<T>(path: string, validate: (body: unknown) => boolean) {
+  return nullableDetail(readJson<T>(API_BASE_URL + path, validate, true));
+}
+
+function itemShape(body: unknown) {
+  return record(body) && typeof body.id === "string" && typeof body.title === "string"
+    && record(body.source) && typeof body.source.id === "string" && typeof body.source.name === "string";
+}
+
+function pageShape(body: unknown, nested = false) {
+  return record(body) && records(body.data)
+    && body.data.every((row) => itemShape(nested ? row.item : row))
+    && record(body.page) && typeof body.page.hasMore === "boolean"
+    && (!body.page.hasMore || (typeof body.page.nextCursor === "string" && !!body.page.nextCursor))
+    && (!nested || (typeof body.total === "number" && body.total >= 0));
 }
 
 export function fetchItems(params: {
@@ -108,7 +101,7 @@ export function fetchItems(params: {
   if (params.day) query.set("day", params.day);
 
   const suffix = query.toString() ? `?${query}` : "";
-  return getJson<ItemPage>(`/api/v1/items${suffix}`, EMPTY_PAGE);
+  return getJson<ItemPage>(`/api/v1/items${suffix}`, pageShape);
 }
 
 export interface DayBucket {
@@ -124,20 +117,19 @@ export function fetchItemDays(params: { q?: string; contentType?: string } = {})
   if (params.q) query.set("q", params.q);
   if (params.contentType) query.set("contentType", params.contentType);
   const suffix = query.toString() ? `?${query}` : "";
-  return getJson<DayBucket[]>(`/api/v1/items/days${suffix}`, []);
+  return getJson<DayBucket[]>(`/api/v1/items/days${suffix}`);
 }
 
 export async function fetchItem(id: string): Promise<ContentItem | null> {
-  return getJson<ContentItem | null>(`/api/v1/items/${id}`, null);
+  return detail<ContentItem>(`/api/v1/items/${encodeURIComponent(id)}`, itemShape);
 }
 
 export function fetchStats(): Promise<Stats> {
-  return getJson<Stats>("/api/v1/stats", {
-    items: 0,
-    enriched: 0,
-    activeSources: 0,
-    chunks: 0,
-  });
+  return getJson<Stats>("/api/v1/stats", (body) =>
+    record(body) && ["items", "enriched", "activeSources", "chunks"].every(
+      (field) => typeof body[field] === "number" && body[field] >= 0,
+    ),
+  );
 }
 
 export type SelectionSort = "curated" | "latest" | "heat";
@@ -152,7 +144,9 @@ export function fetchSelected(
     query.set("contentType", options.contentType);
   }
   if (options.sort) query.set("sort", options.sort);
-  return getJson<SelectedItem[]>(`/api/v1/selected?${query}`, []);
+  return getJson<SelectedItem[]>(`/api/v1/selected?${query}`, (body) =>
+    records(body) && body.every((row) => itemShape(row.item)),
+  );
 }
 
 export interface HotItem {
@@ -165,7 +159,7 @@ export interface HotItem {
 }
 
 export function fetchHot(limit = 10): Promise<HotItem[]> {
-  return getJson<HotItem[]>(`/api/v1/hot?limit=${limit}`, []);
+  return getJson<HotItem[]>(`/api/v1/hot?limit=${limit}`);
 }
 
 export interface StorySummary {
@@ -204,7 +198,7 @@ export interface StoryDetail {
 }
 
 export function fetchStories(limit = 30): Promise<StorySummary[]> {
-  return getJson<StorySummary[]>(`/api/v1/stories?limit=${limit}`, []);
+  return getJson<StorySummary[]>(`/api/v1/stories?limit=${limit}`);
 }
 
 export function formatStorySources(sourceNames: string[], limit = 3): string {
@@ -214,9 +208,9 @@ export function formatStorySources(sourceNames: string[], limit = 3): string {
 }
 
 export function fetchStory(slug: string): Promise<StoryDetail | null> {
-  return getJson<StoryDetail | null>(
+  return detail<StoryDetail>(
     `/api/v1/stories/${encodeURIComponent(slug)}`,
-    null,
+    (body) => record(body) && record(body.story) && records(body.timeline),
   );
 }
 
@@ -227,7 +221,7 @@ export interface CategoryTab {
 }
 
 export function fetchCategories(): Promise<CategoryTab[]> {
-  return getJson<CategoryTab[]>("/api/v1/categories", []);
+  return getJson<CategoryTab[]>("/api/v1/categories");
 }
 
 export interface TopicNode {
@@ -250,7 +244,7 @@ export interface TopicGroup {
 }
 
 export async function fetchTopicMap(): Promise<TopicGroup[]> {
-  const nodes = await getJson<TopicNode[]>("/api/v1/topics/map", []);
+  const nodes = await getJson<TopicNode[]>("/api/v1/topics/map");
   const groups = new Map<string, TopicGroup>();
 
   for (const node of nodes) {
@@ -335,17 +329,16 @@ export function normaliseVendorRelation(value?: string): VendorRelation {
 }
 
 export function fetchVendorMap(): Promise<VendorMapCard[]> {
-  return getJson<VendorMapCard[]>("/api/v1/vendors/map", []);
+  return getJson<VendorMapCard[]>("/api/v1/vendors/map");
 }
 
 export function fetchContentTypeMap(): Promise<MapCard[]> {
-  return getJson<MapCard[]>("/api/v1/content-types/map", []);
+  return getJson<MapCard[]>("/api/v1/content-types/map");
 }
 
 export function fetchVendorItems(slug: string, limit = 40): Promise<ContentItem[]> {
   return getJson<ContentItem[]>(
     `/api/v1/vendors/${encodeURIComponent(slug)}?limit=${limit}`,
-    [],
   );
 }
 
@@ -359,7 +352,7 @@ export function fetchVendorFeed(
   if (cursor) query.set("cursor", cursor);
   return getJson<VendorPage>(
     `/api/v1/vendors/${encodeURIComponent(slug)}/feed?${query}`,
-    { data: [], page: { nextCursor: null, hasMore: false }, total: 0 },
+    (body) => pageShape(body, true),
   );
 }
 
@@ -372,7 +365,7 @@ export function fetchTopicFeed(
   if (cursor) query.set("cursor", cursor);
   return getJson<TopicPage>(
     `/api/v1/topics/${encodeURIComponent(slug)}/feed?${query}`,
-    { data: [], page: { nextCursor: null, hasMore: false }, total: 0 },
+    (body) => pageShape(body, true),
   );
 }
 
@@ -443,16 +436,17 @@ export function normalisePeriod(value?: string): ReportPeriod {
 }
 
 export function fetchReports(limit = 30, period: ReportPeriod = "daily"): Promise<ReportSummary[]> {
-  return getJson<ReportSummary[]>(`/api/v1/reports?period=${period}&limit=${limit}`, []);
+  return getJson<ReportSummary[]>(`/api/v1/reports?period=${period}&limit=${limit}`);
 }
 
 export function fetchReport(
   period: ReportPeriod,
   key: string,
 ): Promise<ReportDetail | null> {
-  return getJson<ReportDetail | null>(
+  return detail<ReportDetail>(
     `/api/v1/reports/${period}/${encodeURIComponent(key)}`,
-    null,
+    (body) => record(body) && records(body.sections) && body.sections.every((section) => records(section.items))
+      && record(body.stats) && record(body.navigation) && typeof body.bodyMarkdown === "string",
   );
 }
 
@@ -532,18 +526,17 @@ export function groupReports(
 }
 
 export function fetchTopics(): Promise<TopicSummary[]> {
-  return getJson<TopicSummary[]>("/api/v1/topics", []);
+  return getJson<TopicSummary[]>("/api/v1/topics");
 }
 
 export function fetchTopicItems(slug: string, limit = 30): Promise<ContentItem[]> {
   return getJson<ContentItem[]>(
     `/api/v1/topics/${encodeURIComponent(slug)}?limit=${limit}`,
-    [],
   );
 }
 
 export function fetchItemTopics(id: string): Promise<TopicRef[]> {
-  return getJson<TopicRef[]>(`/api/v1/items/${id}/topics`, []);
+  return getJson<TopicRef[]>(`/api/v1/items/${id}/topics`);
 }
 
 /**
