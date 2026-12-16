@@ -7,11 +7,16 @@ import { notFound } from "next/navigation";
 
 import { CONTENT_TYPE_LABELS } from "@/components/ItemCard";
 import { fetchStory, formatStorySources } from "@/lib/api";
+import { cache } from "react";
 import { heatStat } from "@/lib/heat";
+import { FollowUpLink } from "@/components/FollowUpLink";
+import { ReadingData, readingMetadata } from "@/lib/reading-meta";
 
 import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
+
+const loadStory = cache(fetchStory);
 
 function formatStamp(value?: string): string {
   if (!value) return "时间未知";
@@ -24,8 +29,8 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const detail = await forMetadata(fetchStory(slug));
-  return { title: detail?.story.title ?? "事件" };
+  const detail = await forMetadata(loadStory(slug));
+  return readingMetadata(detail?.story.title ?? "事件", `/stories/${encodeURIComponent(detail?.story.slug ?? slug)}`);
 }
 
 async function StoryPage({
@@ -34,7 +39,7 @@ async function StoryPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const detail = await fetchStory(slug);
+  const detail = await loadStory(slug);
   if (!detail) {
     notFound();
   }
@@ -44,6 +49,7 @@ async function StoryPage({
 
   return (
     <>
+      <ReadingData type="CollectionPage" title={story.title} url={`/stories/${encodeURIComponent(story.slug ?? slug)}`} />
       <p className="page-subtitle" style={{ marginBottom: 10 }}>
         <BackLink href="/stories">返回事件列表</BackLink>
       </p>
@@ -52,11 +58,15 @@ async function StoryPage({
         <h1 className="page-title">{story.title}</h1>
         <p className="page-subtitle">
           {formatDate(story.occurredAt)} ·{" "}
-          {story.itemCount} 篇报道 · {story.independentSources} 家独立信源
+          {story.itemCount} 篇报道 · {story.independentSources} 家独立信源 · 热度 {heatStat(story.heat)}
           {story.contentType
             ? ` · ${CONTENT_TYPE_LABELS[story.contentType] ?? story.contentType}`
             : ""}
         </p>
+        <div className="reading-actions">
+          {primary && <a href={primary.canonicalUrl} target="_blank" rel="noreferrer noopener">主来源原文 ↗</a>}
+          <FollowUpLink title={story.title} />
+        </div>
       </header>
 
       <section className="story-overview" aria-labelledby="story-overview-heading">
@@ -73,24 +83,9 @@ async function StoryPage({
         </p>
       </section>
 
-      <div className="stat-row">
-        <div className="stat">
-          <div className="stat-value">{story.independentSources}</div>
-          <div className="stat-label">独立信源</div>
-        </div>
-        <div className="stat">
-          <div className="stat-value">{story.itemCount}</div>
-          <div className="stat-label">报道篇数</div>
-        </div>
-        <div className="stat">
-          <div className="stat-value">{heatStat(story.heat)}</div>
-          <div className="stat-label">当前热度</div>
-        </div>
-      </div>
-
       <h2 className="day-heading">来源时间线</h2>
 
-      <div className="tl-body">
+      <div className="tl-body story-timeline">
         {timeline.map((entry) => (
           <div className="tl-row" key={entry.id}>
             <div className="tl-gutter">
@@ -119,10 +114,11 @@ async function StoryPage({
 
                 {entry.summary && <p className="card-summary">{entry.summary.slice(0, 200)}</p>}
 
-                <p className="card-corroboration">
+                <p className="reading-actions">
                   <a href={entry.canonicalUrl} target="_blank" rel="noreferrer noopener">
                     阅读原文 ↗
                   </a>
+                  <FollowUpLink title={entry.title} />
                 </p>
               </article>
             </div>
@@ -130,10 +126,7 @@ async function StoryPage({
         ))}
       </div>
 
-      <div className="notice">
-        事件分组由算法辅助完成，可能存在误合或漏合。多家来源报道同一主题不代表其中所有主张
-        都已得到独立确认；请优先核验主来源，并通过每篇报道的原文链接检查细节。
-      </div>
+      <p className="summary-disclosure">事件由算法分组。多家报道可能引用同一份材料，请对照原文核实。</p>
     </>
   );
 }

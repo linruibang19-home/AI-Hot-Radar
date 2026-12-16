@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Sidebar } from "@/components/Sidebar";
 
 import "./globals.css";
+import "./reading.css";
 
 const SITE_URL = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";
 const SITE_NAME = "AI Hot Radar";
@@ -19,14 +20,12 @@ export const metadata: Metadata = {
   },
   description: DESCRIPTION,
   applicationName: SITE_NAME,
-  alternates: { canonical: "/" },
   openGraph: {
     type: "website",
     siteName: SITE_NAME,
     title: SITE_NAME,
     description: DESCRIPTION,
     locale: "zh_CN",
-    url: SITE_URL,
   },
   twitter: { card: "summary", title: SITE_NAME, description: DESCRIPTION },
   robots: { index: true, follow: true },

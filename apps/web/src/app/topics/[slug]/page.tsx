@@ -1,6 +1,7 @@
 import { forMetadata, withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 import { cache } from "react";
+import { ReadingData, readingMetadata } from "@/lib/reading-meta";
 
 import { BackLink } from "@/components/BackLink";
 import { ItemCard } from "@/components/ItemCard";
@@ -25,13 +26,15 @@ const findTopic = cache(async (slug: string) => {
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ cursor?: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
+  const [{ slug }, filters] = await Promise.all([params, searchParams]);
   const found = await forMetadata(findTopic(slug));
   return {
-    title: found?.topic.name ?? slug,
+    ...readingMetadata(found?.topic.name ?? slug, `/topics/${encodeURIComponent(slug)}`, !!filters?.cursor),
     description: found?.topic.description ?? undefined,
   };
 }
@@ -53,6 +56,7 @@ async function TopicDetail({
 
   return (
     <>
+      <ReadingData type="CollectionPage" title={found?.topic.name ?? slug} url={`/topics/${encodeURIComponent(slug)}`} />
       <p className="page-subtitle" style={{ marginBottom: 10 }}>
         <BackLink href="/topics">返回主题地图</BackLink>
       </p>

@@ -1,5 +1,7 @@
 "use client";
 
+import { feedPath } from "@/lib/reading-links";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ItemCard } from "@/components/ItemCard";
@@ -187,7 +189,7 @@ export function ItemsFeed({
                   key={item.id}
                   time={formatPublicationTime(item.source.id, item.publishedAt, item.observedAt)}
                 >
-                  <ItemCard item={item} />
+                  <ItemCard item={item} from={feedPath("/items", { q: query, category: category === "all" ? undefined : category })} />
                 </TimelineRow>
               ))}
             </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FollowUpLink } from "./FollowUpLink";
 
 import type { ContentItem } from "@/lib/api";
 import { toPlainPreview } from "@/lib/content-preview";
@@ -21,10 +22,12 @@ export function ItemCard({
   item,
   selectionReason,
   curated = false,
+  from,
 }: {
   item: ContentItem;
   selectionReason?: string;
   curated?: boolean;
+  from?: string;
 }) {
   // Public list queries already require reader-ready enrichment. Keep this
   // presentation boundary as defence in depth: detail/vendor callers may still
@@ -39,7 +42,7 @@ export function ItemCard({
         <span className="card-source">{item.source.name}</span>
         {!item.publishedAt && <span className="tag">按收录时间</span>}
         {item.source.tier === "primary" && <span className="tag tag-primary">一手来源</span>}
-        {curated && <span className="tag tag-curated">✦ 精选</span>}
+        {curated && <span className="sr-only">精选</span>}
         {item.contentType && (
           <span className="tag">{CONTENT_TYPE_LABELS[item.contentType] ?? item.contentType}</span>
         )}
@@ -52,20 +55,20 @@ export function ItemCard({
       </header>
 
       <h3 className="card-title">
-        <Link href={`/items/${item.id}`}>{title}</Link>
+        <Link href={`/items/${item.id}${from ? "?" + new URLSearchParams({ from }) : ""}`}>{title}</Link>
       </h3>
 
       {body && <p className="card-summary">{body.slice(0, 180)}</p>}
 
-      {others > 0 && <p className="card-corroboration">另有 {others} 家信源报道</p>}
-
       {/* AHR-PRD-100 §4: the UI must explain why an item was chosen. */}
       {selectionReason && (
-        <p className="card-reason">
-          <span className="card-reason-label">推荐理由</span>
-          {selectionReason}
-        </p>
+        <p className="card-reason"><span className="card-reason-label">推荐理由</span>{selectionReason}</p>
       )}
+      <footer className="reading-actions">
+        <a href={item.canonicalUrl} target="_blank" rel="noopener noreferrer">阅读原文 ↗</a>
+        <FollowUpLink title={title} />
+        {others > 0 && <span>另有 {others} 家信源报道</span>}
+      </footer>
     </article>
   );
 }

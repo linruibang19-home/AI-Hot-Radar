@@ -1,5 +1,6 @@
 import { cacheLabels, resultLabels, stageLabels } from "./model-operations-api";
 import type { AttemptTrace, CacheCounts } from "./model-operations-api";
+import { TraceFilter } from "./TraceFilter";
 import "./attempt-activity.css";
 
 const modes = ["exact", "semantic", "miss", "refresh"] as const;
@@ -53,27 +54,54 @@ function StageChart({ trace }: { trace: AttemptTrace }) {
   const keys = (Object.keys(stageLabels) as (keyof typeof stageLabels)[])
     .filter(key => stages[key] !== undefined);
   if (!keys.length) return <p>本轮没有分阶段计时。</p>;
+  // Retrieval is an aggregate. Its children can overlap. Never stack the durations.
   const scale = Math.max(1, trace.totalMs ?? 0, ...keys.map(key => stages[key]!));
+  const parts = new Set(["plan", "embed", "dense", "sparse", "temporal", "fuse", "rerank", "select", "parent"]);
+  const groups = [
+    { title: "本轮计时", fields: keys.filter(key => !parts.has(key)) },
+    { title: "检索明细", fields: keys.filter(key => parts.has(key)) },
+  ];
   return (
-    <dl className="ops-stage-chart" aria-label="本轮各阶段耗时">
-      {keys.map(key => (
-        <div key={key}>
-          <dt>{stageLabels[key]}</dt>
-          <dd>
-            <span aria-hidden="true"><i style={{ width: `${100 * stages[key]! / scale}%` }} /></span>
-            {elapsed(stages[key])}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <div className="stage-groups" aria-label="本轮各阶段耗时">
+      {groups.map(({ title, fields }) => {
+        if (!fields.length) return null;
+        const peak = Math.max(...fields.map(key => stages[key]!));
+        return (
+          <div key={title}>
+            <h3>{title}</h3>
+            <dl className="ops-stage-chart">
+              {fields.map(key => (
+                <div key={key} data-peak={peak > 0 && stages[key] === peak}>
+                  <dt>{stageLabels[key]}</dt>
+                  <dd>
+                    <span aria-hidden="true"><i style={{ width: `${100 * stages[key]! / scale}%` }} /></span>
+                    {elapsed(stages[key])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        );
+      })}
+    </div>
   );
+}
+
+function groupOf({ mode }: AttemptTrace) {
+  if (mode === "exact" || mode === "semantic") return "hit";
+  if (mode === "miss" || mode === "refresh") return "fresh";
+  return "other";
+}
+
+function hasIssue({ status }: AttemptTrace) {
+  return status === "failed" || status === "refused";
 }
 
 function Attempt({ trace, longest }: { trace: AttemptTrace; longest: number }) {
   const { mode, status, stages, completedAt, totalMs, candidates, queryId, originId } = trace;
-  const hit = mode === "exact" || mode === "semantic";
+  const hit = groupOf(trace) === "hit";
   return (
-    <details className="ops-attempt">
+    <details className="ops-attempt" data-group={groupOf(trace)} data-issue={hasIssue(trace)}>
       <summary>
         <time dateTime={completedAt}>{timestamp.format(new Date(completedAt))}</time>
         <span data-mode={mode}>{cacheLabels[mode]}</span>
@@ -100,7 +128,7 @@ function Attempt({ trace, longest }: { trace: AttemptTrace; longest: number }) {
         {hit && <p>本轮复用了答案。原始检索与生成耗时不计入本轮。</p>}
         {mode === "refresh" && <p>本轮主动跳过答案缓存，重新检索。</p>}
         {mode === "legacy" && <p>这条旧记录无法区分未命中和主动刷新。</p>}
-        {stages.retrieval !== undefined && <p>检索合计包含召回、融合和重排等步骤，各项不能重复相加。</p>}
+        {stages.retrieval !== undefined && <p>检索合计包含召回、融合和重排等步骤，各项不能重复相加。深色标出各组耗时最长的步骤。</p>}
       </div>
     </details>
   );
@@ -115,7 +143,12 @@ export function AttemptActivity({ traces }: { traces?: AttemptTrace[] }) {
         {traces && traces.length > 0 && <span>最近 {traces.length} 轮 · 北京时间 · 展开查看明细</span>}
       </div>
       <div className="ops-sheet ops-attempts">
-        {traces?.length ? <>
+        {traces?.length ? <TraceFilter counts={{
+          all: traces.length,
+          hit: traces.filter(row => groupOf(row) === "hit").length,
+          fresh: traces.filter(row => groupOf(row) === "fresh").length,
+          issue: traces.filter(hasIssue).length,
+        }}>
           <div className="ops-attempt-columns" aria-hidden="true">
             <span>完成时间</span><span>缓存</span><span>结果</span>
             <span>检索</span><span>生成</span><span>支持度核验</span>
@@ -124,7 +157,7 @@ export function AttemptActivity({ traces }: { traces?: AttemptTrace[] }) {
           {traces.map((trace, index) => (
             <Attempt key={trace.queryId ?? index} trace={trace} longest={longest} />
           ))}
-        </> : <p>{traces ? "统计期内暂无问答记录。" : "当前服务尚未提供追踪记录。"}</p>}
+        </TraceFilter> : <p>{traces ? "统计期内暂无问答记录。" : "当前服务尚未提供追踪记录。"}</p>}
       </div>
     </section>
   );

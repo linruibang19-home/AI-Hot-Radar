@@ -4,10 +4,14 @@ import { REPORT_PERIODS, fetchReport, fetchReports, normalisePeriod } from "@/li
 
 import type { Metadata } from "next";
 
-export const metadata: Metadata = {
-  title: "AI 日报 / 周报 / 月报",
-  description: "由精选内容生成的 AI 行业日报、周报与月报，每个条目都可追溯到原文。",
-};
+export async function generateMetadata({ searchParams }: { searchParams: Promise<{ period?: string }> }): Promise<Metadata> {
+  const period = normalisePeriod((await searchParams).period);
+  return {
+    title: "AI 日报 / 周报 / 月报",
+    alternates: { canonical: period === "daily" ? "/reports" : `/reports?period=${period}` },
+    description: "由精选内容生成的 AI 行业日报、周报与月报，每个条目都可追溯到原文。",
+  };
+}
 
 export const dynamic = "force-dynamic";
 

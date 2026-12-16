@@ -81,6 +81,7 @@ test.beforeEach(async ({ context, page }) => {
   });
   await page.goto("http://ask.test/");
   await page.addStyleTag({ path: resolve(__dirname, "../../src/app/globals.css") });
+  await page.addStyleTag({ path: resolve(__dirname, "../../src/app/reading.css") });
   await page.evaluate(() => {
     window.asks = [];
     window.savedThreads = [];
@@ -209,6 +210,7 @@ for (const width of [1440, 1920]) {
         queryId: "saved-answer-" + index,
         conversationId: "saved-thread",
         answerMarkdown: "已保存的回答",
+        refused: false,
         citations: [],
         limitations: [],
         askedAt: "2026-12-09",
@@ -259,6 +261,12 @@ for (const width of [1440, 1920]) {
     const sidebar = page.locator(".sidebar");
     const rail = page.locator(".ask-rail");
     const readingPanel = page.locator(".ask-workspace .chat");
+    await expect(page.locator("summary.ask-history-title")).toBeVisible();
+    const closed = await readingPanel.boundingBox();
+    expect(closed?.x).toBe((await sidebar.boundingBox())!.width + 22);
+    await page.locator("summary.ask-history-title").click();
+    await expect(page.locator(".ask-history")).toHaveAttribute("open", "");
+    expect((await readingPanel.boundingBox())!.width).toBeLessThan(closed!.width);
     const boxes = await Promise.all([sidebar.boundingBox(), rail.boundingBox(), readingPanel.boundingBox()]);
     const [navBounds, railBounds, readingBounds] = boxes;
     if (!navBounds || !railBounds || !readingBounds) throw new Error("桌面三个区域应可见");
@@ -296,7 +304,6 @@ for (const width of [1440, 1920]) {
     await page.getByRole("button", { name: /^检索时间/ }).click();
     await expect(page.getByLabel("开始日期")).toBeInViewport();
     await page.getByRole("button", { name: /^检索时间/ }).click();
-    await page.locator("summary.ask-history-title").click();
     await expect(page.getByRole("button", { name: /官方发布说明和迁移指南/ })).toBeInViewport();
     await page.screenshot({ path: info.outputPath("workspace-desktop.png"), animations: "disabled" });
 

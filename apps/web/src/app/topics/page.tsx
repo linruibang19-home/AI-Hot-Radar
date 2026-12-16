@@ -24,6 +24,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "主题地图",
+  alternates: { canonical: "/topics" },
   description: "AI 主题地图：按公司与模型、技术方向、产业政策与内容形态浏览。",
 };
 

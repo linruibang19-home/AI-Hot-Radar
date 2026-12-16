@@ -8,6 +8,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "热点榜",
+  alternates: { canonical: "/hot" },
   description: "按时效、来源权重与独立信源数排序的 AI 热点榜。",
 };
 
@@ -33,13 +34,9 @@ async function HotPage() {
         <HotList items={items} limit={30} showMore={false} />
       )}
 
-      <div className="notice">
-        「独立信源数」现在取自<strong>事件聚类</strong>——同一事件下有多少家不同信源报道过，
-        而不再是近似重复分组。多数条目仍为 1，因为大多数发布确实只有官方一个来源；
-        被多家媒体跟进的事件会因此排到前面。
-        事件聚类由算法自动完成，可能存在误合或漏合，具体归并见
-        <Link href="/stories">事件追踪</Link>。
-      </div>
+      <p className="summary-disclosure">
+        独立信源数来自事件聚类。可前往 <Link href="/stories">事件追踪</Link> 对照多家报道。
+      </p>
     </>
   );
 }

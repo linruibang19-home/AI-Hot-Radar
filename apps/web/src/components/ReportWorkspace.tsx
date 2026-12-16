@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import { ReportSubscribe } from "@/components/ReportSubscribe";
 import { formatDateTime } from "@/lib/datetime";
+import { FollowUpLink } from "./FollowUpLink";
+import { ReadingData } from "@/lib/reading-meta";
 
 import {
   REPORT_PERIODS,
@@ -49,9 +51,7 @@ function periodHref(period: ReportPeriod): string {
 }
 
 function leadText(report: ReportSummary): string {
-  const source = report.summary?.trim() || report.title;
-  const firstSentence = source.split(/[。！？]/, 1)[0]?.trim() || source;
-  return firstSentence.length > 34 ? `${firstSentence.slice(0, 34)}…` : firstSentence;
+  return report.title?.trim() || report.summary?.split(/[。！？]/, 1)[0]?.trim() || report.date;
 }
 
 function compactDate(period: ReportPeriod, key: string): string {
@@ -151,7 +151,7 @@ function ReportOverview({ report, period }: { report: ReportDetail; period: Repo
           <li key={section.key}>
             <span className="report-index">{String(index + 1).padStart(2, "0")}</span>
             <div>
-              <strong>{section.label}</strong>
+              <strong><a href={`#section-${index + 1}`}>{section.label}</a></strong>
               <span>{section.items[0]?.title}</span>
             </div>
             <em>{section.count}</em>
@@ -184,10 +184,12 @@ function ReportStory({ entry }: { entry: ReportEntry }) {
       </div>
       {entry.summary && <p>{entry.summary}</p>}
       <div className="report-story-actions">
+        <Link href={`/items/${entry.id}`}>站内详情</Link>
         {entry.storySlug && <Link href={`/stories/${entry.storySlug}`}>查看事件脉络</Link>}
         <a href={entry.canonicalUrl} target="_blank" rel="noreferrer noopener">
           阅读原文 ↗
         </a>
+        <FollowUpLink title={entry.title} />
       </div>
     </article>
   );
@@ -213,6 +215,7 @@ function ReportPaper({ report, period }: { report: ReportDetail; period: ReportP
   const copy = PERIOD_EDITORIAL[period];
   return (
     <article className="report-paper">
+      <ReadingData type="Report" title={leadText(report)} url={reportHref(period, report.date)} published={report.publishedAt} />
       <header className="report-masthead">
         <p className="report-volume">
           VOL. {report.date.toUpperCase()} · {report.stats.items} STORIES · {copy.eyebrow}
@@ -231,14 +234,14 @@ function ReportPaper({ report, period }: { report: ReportDetail; period: ReportP
       <section className="report-lead" aria-labelledby="report-lead-title">
         <span>{copy.overview}</span>
         <h2 id="report-lead-title">{leadText(report)}</h2>
-        <p>{report.summary}</p>
+        {report.summary && report.summary.trim() !== leadText(report) && <p>{report.summary}</p>}
       </section>
 
-      <ReportOverview report={report} period={period} />
+      {report.sections.length > 1 && <ReportOverview report={report} period={period} />}
 
       <div className="report-sections">
         {report.sections.map((section, index) => (
-          <section className="report-section" key={section.key}>
+          <section id={`section-${index + 1}`} className="report-section" key={section.key}>
             <header>
               <span>{String(index + 1).padStart(2, "0")}</span>
               <h2>{section.label}</h2>
