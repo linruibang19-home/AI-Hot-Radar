@@ -1,3 +1,5 @@
+import { withPublicRead } from "@/lib/read-page";
+import { FollowUpLink } from "@/components/FollowUpLink";
 import { formatDate } from "@/lib/datetime";
 import Link from "next/link";
 
@@ -9,12 +11,13 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "事件追踪",
+  alternates: { canonical: "/stories" },
   description: "把同一事件的多方报道放在一起，优先核验主来源并查看来源时间线。",
 };
 
 export const dynamic = "force-dynamic";
 
-export default async function StoriesPage() {
+async function StoriesPage() {
   // A one-item Story is an internal grouping identity, not a separate reader
   // experience. The public page only exposes events that actually have more
   // than one independent publisher behind them.
@@ -27,18 +30,13 @@ export default async function StoriesPage() {
         <p className="page-subtitle">同一件事只占一条，展开可对照各家报道</p>
       </header>
 
-      <div className="story-purpose">
-        <strong>怎么看：</strong>先读标记为主来源的原始材料，再用其他报道补充背景、采用情况或
-        不同视角。单篇资讯仍保留在“全部 AI 动态”，不会伪装成多来源事件。
-      </div>
-
       {stories.length === 0 ? (
         <div className="empty">
           暂无通过高置信度门槛的多来源事件。单篇内容请前往“全部 AI 动态”。
         </div>
       ) : (
         stories.map((story) => (
-          <article className="card" key={story.id}>
+          <article className="card event-card" key={story.id}>
             <header className="card-head">
               <span className="card-source">{story.primarySourceName ?? "未知来源"}</span>
               {story.primarySourceTier === "primary" && (
@@ -70,9 +68,15 @@ export default async function StoriesPage() {
               <span>参与来源</span>
               {formatStorySources(story.sourceNames)}
             </p>
+            <footer className="reading-actions">
+              <Link href={`/stories/${story.slug}`}>对照来源 →</Link>
+              <FollowUpLink title={story.title} />
+            </footer>
           </article>
         ))
       )}
     </>
   );
 }
+
+export default withPublicRead(StoriesPage);

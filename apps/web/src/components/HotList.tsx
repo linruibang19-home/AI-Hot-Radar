@@ -6,9 +6,7 @@ import { heatBadge, showsHeatBadge } from "@/lib/heat";
 /**
  * The 当前热点 panel.
  *
- * Compact by design: it sits above the feed, so it shows a short leaderboard
- * and links to the full ranking rather than competing with the timeline for
- * vertical space.
+ * The sidebar shows a short list and links to the full ranking.
  */
 export function HotList({
   items,

@@ -5,6 +5,7 @@ import { fetchRagProfile } from "@/features/operations/rag-profile-api";
 import { compareProfiles, releaseVerdict } from "@/features/operations/status";
 import type { ModelProfile } from "@/features/operations/status";
 import { historicalReleasePassed } from "@/lib/rag-release";
+import { RetryRead } from "@/components/ReadFailure";
 
 export const metadata: Metadata = { title: "运维状态 · 质量验收", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -74,7 +75,7 @@ export default async function RagAcceptancePage() {
   return (
     <OperationsFrame page="quality">
       {profile.state === "ready" ? <ProfileComparison current={profile.snapshot} /> : (
-        <Notice tone="neutral" title="当前配置待验收">运行配置暂时无法读取</Notice>
+        <Notice tone="neutral" title="当前配置待验收" action={<RetryRead />}>运行配置暂时无法读取</Notice>
       )}
       <section aria-labelledby="archived-gate">
         <div className="ops-heading">

@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { feedPath } from "@/lib/reading-links";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ItemCard } from "@/components/ItemCard";
 import { TimelineRow } from "@/components/Timeline";
-import { dayHeading } from "@/lib/datetime";
-import { formatTime } from "@/lib/datetime";
+import { dayHeading, formatPublicationTime } from "@/lib/datetime";
+import { ReadError, readJson, record, records } from "@/lib/public-read";
 import { appendItems, type ContentItem, type DayBucket, type ItemPage } from "@/lib/api";
 
 /**
@@ -48,7 +50,7 @@ interface Props {
 type DayState = {
   items: ContentItem[];
   loading: boolean;
-  failed: boolean;
+  failed: false | "timeout" | "unavailable";
   loaded: boolean;
 };
 
@@ -73,11 +75,14 @@ export function ItemsFeed({
       : {},
   );
 
+  const inFlight = useRef(new Set<string>());
   const loadDay = useCallback(
-    async (day: string) => {
+    async (day: string, retry = false) => {
       // Already loaded, or in flight. Opening and closing a day repeatedly must
       // not re-fetch it.
-      if (state[day]?.loaded || state[day]?.loading) return;
+      if (state[day]?.loaded || state[day]?.loading || inFlight.current.has(day)) return;
+      if (state[day]?.failed && !retry) return;
+      inFlight.current.add(day);
 
       setState((current) => ({
         ...current,
@@ -96,13 +101,13 @@ export function ItemsFeed({
           if (query) params.set("q", query);
           if (category && category !== "all") params.set("contentType", category);
 
-          const response = await fetch(`/api/items?${params}`, { cache: "no-store" });
-          if (!response.ok) throw new Error(`items responded ${response.status}`);
-          const body = (await response.json()) as ItemPage;
+          const body = await readJson<ItemPage>(`/api/items?${params}`,
+            (value) => record(value) && records(value.data) && record(value.page));
 
           collected = appendItems(collected, body.data);
           cursor = body.page.nextCursor;
-          if (!cursor) break;
+          if (!body.page.hasMore) break;
+          if (!cursor || page === 7) throw new ReadError("unavailable");
         }
 
         setState((current) => ({
@@ -110,15 +115,23 @@ export function ItemsFeed({
           [day]: { items: collected, loading: false, failed: false, loaded: true },
         }));
       } catch (error) {
-        console.error(`loading ${day} failed:`, error);
         setState((current) => ({
           ...current,
-          [day]: { items: current[day]?.items ?? [], loading: false, failed: true, loaded: false },
+          [day]: {
+            items: current[day]?.items ?? [], loading: false, loaded: false,
+            failed: error instanceof ReadError && error.kind === "timeout" ? "timeout" : "unavailable",
+          },
         }));
+      } finally {
+        inFlight.current.delete(day);
       }
     },
     [state, query, category],
   );
+
+  useEffect(() => {
+    for (const bucket of days.slice(0, OPEN_BY_DEFAULT)) void loadDay(bucket.day);
+  }, [days, loadDay]);
 
   if (days.length === 0) {
     return <div className="empty">没有匹配的内容。</div>;
@@ -139,15 +152,6 @@ export function ItemsFeed({
             onToggle={(event) => {
               if (event.currentTarget.open) void loadDay(bucket.day);
             }}
-            // The first days are open on mount, so their contents must be
-            // requested without waiting for a toggle that will never fire.
-            ref={
-              open
-                ? (node) => {
-                    if (node) void loadDay(bucket.day);
-                  }
-                : undefined
-            }
           >
             <summary className="tl-summary">
               <svg
@@ -174,15 +178,18 @@ export function ItemsFeed({
               {day?.loading && <p className="filter-note">加载中…</p>}
               {day?.failed && (
                 <p className="filter-note" role="alert">
-                  加载失败，收起后重新展开可重试。
+                  {day.failed === "timeout" ? "读取超时。" : "暂时无法读取当天内容。"}
+                  <button type="button" className="read-retry" onClick={() => void loadDay(bucket.day, true)}>
+                    重新读取
+                  </button>
                 </p>
               )}
               {day?.items.map((item) => (
                 <TimelineRow
                   key={item.id}
-                  time={formatTime(item.publishedAt ?? item.observedAt)}
+                  time={formatPublicationTime(item.source.id, item.publishedAt, item.observedAt)}
                 >
-                  <ItemCard item={item} />
+                  <ItemCard item={item} from={feedPath("/items", { q: query, category: category === "all" ? undefined : category })} />
                 </TimelineRow>
               ))}
             </div>

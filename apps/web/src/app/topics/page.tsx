@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 
 import { fetchContentTypeMap, fetchTopicMap, fetchVendorMap } from "@/lib/api";
@@ -23,6 +24,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "主题地图",
+  alternates: { canonical: "/topics" },
   description: "AI 主题地图：按公司与模型、技术方向、产业政策与内容形态浏览。",
 };
 
@@ -95,7 +97,7 @@ function Section({
   );
 }
 
-export default async function TopicsPage() {
+async function TopicsPage() {
   // Three independent reads rather than one combined endpoint: they have
   // different shapes and different cache keys, and a single payload would make
   // the page wait for the slowest of them.
@@ -157,3 +159,5 @@ export default async function TopicsPage() {
     </>
   );
 }
+
+export default withPublicRead(TopicsPage);

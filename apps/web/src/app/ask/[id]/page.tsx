@@ -1,8 +1,9 @@
+import { forMetadata, withPublicRead } from "@/lib/read-page";
 import { notFound } from "next/navigation";
 
-import { AskPanel, type AnswerPayload } from "@/components/AskPanel";
+import { AskPanel } from "@/components/AskPanel";
 import { BackLink } from "@/components/BackLink";
-import { fetchSavedAnswer } from "@/lib/saved-answer";
+import { loadSavedAnswer as load } from "@/lib/saved-answer";
 
 import type { Metadata } from "next";
 
@@ -21,34 +22,25 @@ import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
 
-async function load(id: string): Promise<AnswerPayload | null> {
-  try {
-    const response = await fetchSavedAnswer(id);
-    if (!response.ok) return null;
-    return (await response.json()) as AnswerPayload;
-  } catch {
-    return null;
-  }
-}
-
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const conversation = await load(id);
-  if (!conversation) return { title: "问答记录" };
+  const conversation = await forMetadata(load(id));
+  if (!conversation) return { title: "RAG 问答记录", robots: { index: false, follow: false } };
 
   return {
-    title: conversation.question ?? "问答记录",
+    robots: { index: false, follow: false },
+    title: conversation.question ?? "RAG 问答记录",
     description: conversation.refused
       ? "证据不足，本站拒绝回答这个问题。"
       : conversation.answerMarkdown.replace(/[[\]*#]/g, "").slice(0, 140),
   };
 }
 
-export default async function AskPermalinkPage({ params }: { params: Promise<{ id: string }> }) {
+async function AskPermalinkPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const conversation = await load(id);
   if (!conversation) notFound();
@@ -56,9 +48,9 @@ export default async function AskPermalinkPage({ params }: { params: Promise<{ i
   return (
     <>
       <header className="page-head">
-        <BackLink href="/ask">返回问答</BackLink>
-        <h1 className="page-title">问答记录</h1>
-        <p className="page-subtitle">引用和检索范围来自这次已保存的回答。</p>
+        <BackLink href="/ask">返回 RAG 问答</BackLink>
+        <h1 className="page-title">RAG 问答记录</h1>
+        <p className="page-subtitle">这是提问时保存的回答。对话和追问对所有访客公开，请勿输入隐私信息。</p>
       </header>
 
       {/* The same panel, seeded. Re-rendering the answer here with a second
@@ -71,3 +63,5 @@ export default async function AskPermalinkPage({ params }: { params: Promise<{ i
     </>
   );
 }
+
+export default withPublicRead(AskPermalinkPage);

@@ -1,3 +1,4 @@
+import { withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 
 import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
@@ -6,10 +7,15 @@ import { fetchCategories, fetchItemDays, fetchItems } from "@/lib/api";
 
 import type { Metadata } from "next";
 
-export const metadata: Metadata = {
-  title: "全部 AI 动态",
-  description: "已完成中文结构化的 AI 资讯，按发布时间倒序，支持分类筛选与关键词搜索。",
-};
+export async function generateMetadata({ searchParams }: { searchParams: Promise<SearchParams> }): Promise<Metadata> {
+  const { q, category } = await searchParams;
+  return {
+    title: "全部 AI 动态",
+    description: "已完成中文结构化的 AI 资讯，按发布时间倒序，支持分类筛选与关键词搜索。",
+    alternates: { canonical: "/items" },
+    robots: { index: !(q || category), follow: true },
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +24,7 @@ interface SearchParams {
   category?: string;
 }
 
-export default async function ItemsPage({
+async function ItemsPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -41,12 +47,13 @@ export default async function ItemsPage({
     : null;
 
   return (
-    <>
+    <div className="reading-feed all-feed">
       <header className="page-head">
-        <h1 className="page-title">全部 AI 动态</h1>
-        {/* 副标题原本解释了入库口径、排序和免责。标题、下方的分类计数和搜索框
-            已经说明了这些，留在这里只是把规格说明搬到了用户眼前。 */}
-        {params.q ? <p className="page-subtitle">搜索「{params.q}」</p> : null}
+        <div>
+          <h1 className="page-title">全部 AI 动态</h1>
+          <p className="page-subtitle">{params.q ? `搜索「${params.q}」` : "按日浏览"} · {days.length} 天 · {days.reduce((n, day) => n + day.total, 0).toLocaleString("zh-CN")} 条</p>
+        </div>
+        <SearchBox action="/items" defaultValue={params.q} category={category} />
       </header>
 
       <div className="toolbar">
@@ -56,7 +63,6 @@ export default async function ItemsPage({
           basePath="/items"
           params={{ q: params.q }}
         />
-        <SearchBox action="/items" defaultValue={params.q} category={category} />
       </div>
 
       {params.q && (
@@ -79,6 +85,8 @@ export default async function ItemsPage({
         query={params.q}
         category={category}
       />
-    </>
+    </div>
   );
 }
+
+export default withPublicRead(ItemsPage);

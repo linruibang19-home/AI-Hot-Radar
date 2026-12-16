@@ -1,7 +1,9 @@
+import { forMetadata, withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 import { cache } from "react";
 
 import { BackLink } from "@/components/BackLink";
+import { ReadingData, readingMetadata } from "@/lib/reading-meta";
 import { ItemCard } from "@/components/ItemCard";
 import { TimelineDay, TimelineRow } from "@/components/Timeline";
 import { formatDateTime, formatPublicationTime } from "@/lib/datetime";
@@ -56,18 +58,20 @@ const findVendor = cache(async (slug: string) => {
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ relation?: string; cursor?: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
-  const vendor = await findVendor(slug);
+  const [{ slug }, filters] = await Promise.all([params, searchParams]);
+  const vendor = await forMetadata(findVendor(slug));
   return {
-    title: vendor?.name ?? slug,
+    ...readingMetadata(vendor?.name ?? slug, `/vendors/${encodeURIComponent(slug)}`, !!(filters?.relation || filters?.cursor)),
     description: vendor?.description ?? undefined,
   };
 }
 
-export default async function VendorDetail({
+async function VendorDetail({
   params,
   searchParams,
 }: {
@@ -91,6 +95,7 @@ export default async function VendorDetail({
 
   return (
     <>
+      <ReadingData type="CollectionPage" title={vendor?.name ?? slug} url={`/vendors/${encodeURIComponent(slug)}`} />
       <p className="page-subtitle" style={{ marginBottom: 10 }}>
         <BackLink href="/topics">返回主题地图</BackLink>
       </p>
@@ -174,3 +179,5 @@ export default async function VendorDetail({
     </>
   );
 }
+
+export default withPublicRead(VendorDetail);

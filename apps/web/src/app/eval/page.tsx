@@ -2,6 +2,8 @@ import summary from "@/data/eval-summary.json";
 import gate from "@/data/release-gate.json";
 import { historicalReleasePassed } from "@/lib/rag-release";
 import { fetchRagStats } from "@/lib/rag-stats";
+import { ReadError, record } from "@/lib/public-read";
+import { RetryRead } from "@/components/ReadFailure";
 
 import type { Metadata } from "next";
 
@@ -58,18 +60,18 @@ interface LiveState {
   corpusItems: number;
 }
 
-async function loadLive(): Promise<LiveState | null> {
+async function loadLive(): Promise<LiveState | ReadError> {
   // The rounds render without it. A stats outage must not take down the record
   // of how retrieval got here.
   try {
-    const response = await fetchRagStats();
-    if (!response.ok) return null;
-    const body = await response.json();
-    const quality = body.quality as LiveQuality | undefined;
-    if (!quality) return null;
-    return { quality, corpusItems: Number(body.corpus?.items ?? 0) };
-  } catch {
-    return null;
+    const body = await fetchRagStats<{ quality: LiveQuality; corpus: { items: number } }>((item) =>
+      record(item) && record(item.quality) && typeof item.quality.queries === "number"
+      && record(item.corpus) && typeof item.corpus.items === "number",
+    );
+    return { quality: body.quality, corpusItems: body.corpus.items };
+  } catch (error) {
+    if (error instanceof ReadError) return error;
+    throw error;
   }
 }
 
@@ -185,7 +187,8 @@ function delta(current?: number | null, previous?: number | null) {
 export default async function EvalPage() {
   const { rounds, extra, goldenQuestions, ragas, release, sentenceSupport } =
     summary;
-  const state = await loadLive();
+  const result = await loadLive();
+  const state = result instanceof ReadError ? null : result;
   const live = state?.quality ?? null;
   const corpusSizeRatio =
     state && state.corpusItems > 0
@@ -406,6 +409,13 @@ export default async function EvalPage() {
           makes rounds comparable, real traffic is what says whether the fixed
           set still resembles what the system is asked, and a single number
           would answer neither question. */}
+      {result instanceof ReadError && (
+        <p role="alert">
+          {result.kind === "timeout" ? "线上统计读取超时。" : "线上统计暂时无法读取。"}
+          当前仅展示历史评测。<RetryRead />
+        </p>
+      )}
+      {live?.queries === 0 && <p>近 30 天暂无线上问答样本。</p>}
       {live && live.queries > 0 && (
         <section className="eval-section" aria-labelledby="live-quality-title">
           <h2 className="section-title" id="live-quality-title">

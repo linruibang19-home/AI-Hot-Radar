@@ -1,3 +1,4 @@
+import { forMetadata } from "@/lib/read-page";
 import type { MetadataRoute } from "next";
 
 import { REPORT_PERIODS, fetchReports, fetchTopics } from "@/lib/api";
@@ -26,12 +27,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   const [topics, ...periods] = await Promise.all([
-    fetchTopics(),
-    ...REPORT_PERIODS.map((entry) => fetchReports(60, entry.key)),
+    forMetadata(fetchTopics()),
+    ...REPORT_PERIODS.map((entry) => forMetadata(fetchReports(60, entry.key))),
   ]);
 
   const reportRoutes = REPORT_PERIODS.flatMap((entry, index) =>
-    periods[index].map((report) => ({
+    (periods[index] ?? []).map((report) => ({
       url: `${SITE_URL}/reports/${entry.key}/${report.date}`,
       lastModified: report.generatedAt,
       changeFrequency: "monthly" as const,
@@ -41,7 +42,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   return [
     ...staticRoutes,
-    ...topics.map((topic) => ({
+    ...(topics ?? []).map((topic) => ({
       url: `${SITE_URL}/topics/${topic.slug}`,
       changeFrequency: "daily" as const,
       priority: 0.5,

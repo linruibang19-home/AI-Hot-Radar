@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { feedPath } from "@/lib/reading-links";
+import { withPublicRead } from "@/lib/read-page";
 import { dayKey, formatPublicationTime, formatToday } from "@/lib/datetime";
 import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
 import { HotList } from "@/components/HotList";
@@ -43,7 +46,12 @@ interface SearchParams {
   q?: string;
 }
 
-export default async function Home({
+export async function generateMetadata({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const { category, sort, q } = await searchParams;
+  return { alternates: { canonical: "/" }, robots: { index: !(category || sort || q), follow: true } };
+}
+
+async function Home({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -61,13 +69,16 @@ export default async function Home({
   ]);
 
   const groups = groupEntries(selected, sort);
+  const from = feedPath("/", { category: params.category, sort: params.sort });
   const activeLabel = categories.find((tab) => tab.key === category)?.label;
 
   return (
-    <>
+    <div className="reading-feed selected-feed">
       <header className="page-head">
-        <h1 className="page-title">精选</h1>
-        <p className="page-subtitle">{formatToday()} · 今天值得看的 AI 动态</p>
+        <div><h1 className="page-title">精选</h1>
+          <p className="page-subtitle">{formatToday()}</p>
+        </div>
+        <SearchBox action="/items" defaultValue={params.q} category={category} />
       </header>
 
       <div className="toolbar">
@@ -77,71 +88,62 @@ export default async function Home({
           basePath="/"
           params={{ sort: params.sort }}
         />
-        <SearchBox action="/items" defaultValue={params.q} category={category} />
       </div>
 
-      <div className="stat-row">
-        <div className="stat">
-          <div className="stat-value">{stats.items}</div>
-          <div className="stat-label">已入库内容</div>
-        </div>
-        <div className="stat">
-          <div className="stat-value">{stats.activeSources}</div>
-          <div className="stat-label">活跃信源</div>
-        </div>
-        <div className="stat">
-          <div className="stat-value">{stats.enriched}</div>
-          <div className="stat-label">已 AI 结构化</div>
-        </div>
-        <div className="stat">
-          <div className="stat-value">{stats.chunks}</div>
-          <div className="stat-label">检索分块</div>
-        </div>
-      </div>
+      <div className="reading-grid">
+        <section aria-label="精选动态" className="reading-stream">
+          <SortToggle
+            active={sort}
+            basePath="/"
+            params={{ category: category === "all" ? undefined : category }}
+          />
 
-      <HotList items={hot} />
-
-      <SortToggle
-        active={sort}
-        basePath="/"
-        params={{ category: category === "all" ? undefined : category }}
-      />
-
-      {selected.length === 0 ? (
-        <div className="empty">
-          {category === "all" ? (
-            <>
-              尚未生成精选。请先运行：
-              <br />
-              <code>docker compose exec ai-service python -m ahr.cli select</code>
-            </>
+          {selected.length === 0 ? (
+            <div className="empty">
+              {category === "all" ? (
+                "近 7 天暂无精选内容。"
+              ) : (
+                <>「{activeLabel ?? category}」分类下暂无精选内容，换一个分类看看。</>
+              )}
+            </div>
           ) : (
-            <>「{activeLabel ?? category}」分类下暂无精选内容，换一个分类看看。</>
-          )}
-        </div>
-      ) : (
-        [...groups.entries()].map(([day, entries], index) => (
-          <TimelineDay
-            key={day}
-            day={day}
-            count={entries.length}
-            defaultOpen={index < OPEN_DAYS}
-          >
-            {entries.map((entry) => (
-              <TimelineRow
-                key={entry.item.id}
-                time={formatPublicationTime(
-                  entry.item.source.id,
-                  entry.item.publishedAt,
-                  entry.item.observedAt,
-                )}
+            [...groups.entries()].map(([day, entries], index) => (
+              <TimelineDay
+                key={day}
+                day={day}
+                count={entries.length}
+                defaultOpen={index < OPEN_DAYS}
               >
-                <ItemCard item={entry.item} selectionReason={entry.reason} curated />
-              </TimelineRow>
-            ))}
-          </TimelineDay>
-        ))
-      )}
-    </>
+                {entries.map((entry) => (
+                  <TimelineRow
+                    key={entry.item.id}
+                    time={formatPublicationTime(
+                      entry.item.source.id,
+                      entry.item.publishedAt,
+                      entry.item.observedAt,
+                    )}
+                  >
+                    <ItemCard item={entry.item} from={from} selectionReason={entry.reason} curated />
+                  </TimelineRow>
+                ))}
+              </TimelineDay>
+            ))
+          )}
+        </section>
+        <aside className="reading-index" aria-label="延伸阅读">
+          <HotList items={hot} />
+          <div className="reading-shortcuts">
+            <Link href="/reports">AI 日报 <span>按期阅读 →</span></Link>
+            <Link href="/stories">事件追踪 <span>对照多家报道 →</span></Link>
+          </div>
+          <details className="reading-stats">
+            <summary>{stats.activeSources.toLocaleString("zh-CN")} 个活跃信源 · {stats.items.toLocaleString("zh-CN")} 条内容</summary>
+            <p>已结构化 {stats.enriched.toLocaleString("zh-CN")} 条 · 检索分块 {stats.chunks.toLocaleString("zh-CN")} 个</p>
+          </details>
+        </aside>
+      </div>
+    </div>
   );
 }
+
+export default withPublicRead(Home);

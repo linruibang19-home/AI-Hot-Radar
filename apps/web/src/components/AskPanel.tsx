@@ -5,6 +5,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
 import { dayKey, formatDate } from "@/lib/datetime";
+import { ReadError, readJson, record, records } from "@/lib/public-read";
+import { savedAnswer } from "@/lib/ask-history";
+import { followUpDraft } from "@/lib/reading-links";
 
 /**
  * The saved transcript is append-only. In-flight requests live beside it.
@@ -146,6 +149,19 @@ export interface AnswerPayload {
 }
 
 /** One thread in the conversation list. */
+async function readTurns(id: string, signal: AbortSignal) {
+  const { turns } = await readJson<{ turns: AnswerPayload[] }>(
+    `/api/ask?conversation=${encodeURIComponent(id)}`,
+    (body) => record(body) && records(body.turns) && body.turns.every(savedAnswer), true, signal,
+  );
+  return turns;
+}
+
+function historyMessage(error: unknown) {
+  if (error instanceof ReadError && error.kind === "missing") return "这段对话不存在。";
+  return error instanceof ReadError && error.kind === "timeout" ? "读取超时。" : "暂时无法读取。";
+}
+
 interface ThreadSummary {
   conversationId: string;
   title: string;
@@ -390,6 +406,8 @@ function renderWithCitations(
  * paragraph before any list (`rag-answer-v2`); this is the half that makes that
  * structure visible instead of flattening it back out.
  */
+const sectionHeading = /^#{1,6}\s+(.+)$/;
+
 function renderAnswerBody(
   markdown: string,
   citations: Citation[],
@@ -436,10 +454,10 @@ function renderAnswerBody(
     }
 
     flush();
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    const heading = sectionHeading.exec(line);
     if (heading) {
       blocks.push(
-        <h3 className="ask-section-title" key={blockIndex++}>
+        <h3 className="ask-section-title" tabIndex={-1} key={blockIndex++}>
           {renderWithCitations(heading[1], citations, onFocus, active, turnKey, seen)}
         </h3>,
       );
@@ -497,12 +515,29 @@ function ChatTurn({
   const range = turn.plan?.time_range;
   const limitations = turn.limitations;
   const generationFailed = turn.metrics?.refusal_cause === "generation_unavailable";
+  const headings = turn.refused || generationFailed || turn.kind === "clarification" ? []
+    : turn.answerMarkdown.split("\n").flatMap(line => {
+      const heading = sectionHeading.exec(line.trim());
+      return heading ? [heading[1].replace(/\*\*|\[\d+\]/g, "").trim()] : [];
+    });
 
   return (
     <article className={`chat-turn${isLatest ? " is-latest" : ""}`}>
+      {headings.length >= 2 && (
+        <nav className="answer-index" aria-label="本轮目录">
+          <h3>本轮目录</h3>
+          {headings.map((label, i) => (
+            <button key={i} type="button" onClick={event => {
+              const section = event.currentTarget.closest("article")?.querySelectorAll<HTMLElement>(".ask-section-title")[i];
+              section?.focus({ preventScroll: true });
+              section?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+            }}>{label || `第 ${i + 1} 节`}</button>
+          ))}
+        </nav>
+      )}
       <header className="chat-ask">
         <h2 className="chat-question">{turn.question}</h2>
-        {turn.askedAt && <time className="chat-time">{formatDate(turn.askedAt)}</time>}
+        {turn.askedAt && <time className="chat-time" dateTime={turn.askedAt}>提问于 {formatDate(turn.askedAt)}</time>}
       </header>
 
       <div className="chat-reply">
@@ -515,12 +550,6 @@ function ChatTurn({
                 {range ? range.calendar?.text ?? "时间范围未知" : "全部时间"}
               </span>
               {children}
-            </div>
-          )}
-
-          {turn.kind !== "clarification" && (
-            <div className="ask-note-trace">
-              <AnswerTrace turn={turn} />
             </div>
           )}
 
@@ -636,14 +665,14 @@ function ChatTurn({
                         </span>
                       )}
                       {supportBadge(citation.supportScore)}
-                      {citation.independentSources > 1 && (
+                      {citation.independentSources > 1 && (citation.storySlug ? (
                         <a
                           className="corroboration-badge"
-                          href={citation.storySlug ? `/stories/${citation.storySlug}` : "/stories"}
+                          href={`/stories/${encodeURIComponent(citation.storySlug)}`}
                         >
-                          {citation.independentSources} 家独立信源
+                          {citation.independentSources} 家独立信源 · 查看事件
                         </a>
-                      )}
+                      ) : <span className="corroboration-badge">{citation.independentSources} 家独立信源</span>)}
                     </div>
                     {citation.excerpt && (
                       <blockquote className="ask-source-excerpt">{citation.excerpt}</blockquote>
@@ -714,8 +743,26 @@ function ChatTurn({
               </ol>
             </details>
           )}
+          {turn.kind !== "clarification" && (
+            <div className="ask-note-trace">
+              <AnswerTrace turn={turn} />
+            </div>
+          )}
         </div>
       </div>
+      {turn.citations.length > 0 && (
+        <aside className="source-index" aria-label="本轮原文索引">
+          <h3>引用原文 <span>{turn.citations.length}</span></h3>
+          {turn.citations.map((row) => (
+            <button key={row.number} type="button" aria-haspopup="dialog"
+              aria-label={`查看原文段落 ${row.number} · ${row.sourceName}`}
+              onClick={(event) => focusCitation(row.number, event.currentTarget)}>
+              <span>{row.number}</span>
+              <span><b>{row.sourceName}</b><small>{row.title}</small></span>
+            </button>
+          ))}
+        </aside>
+      )}
     </article>
   );
 }
@@ -739,6 +786,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // answer and its citations. A disconnected turn leaves no partial answer.
   const [streamed, setStreamed] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [listStatus, setListStatus] = useState<"loading" | "ready" | "timeout" | "unavailable">("loading");
+  const [threadFailure, setThreadFailure] = useState<{ id: string; message: string } | null>(null);
+  const listRequest = useRef<AbortController | null>(null);
   const [answerWindowDraft, setAnswerWindowDraft] = useState<AskWindow | null>(null);
   const [rangeEditor, setRangeEditor] = useState<AskWindow | null>(null);
   const rangeEditorId = useId();
@@ -750,12 +800,14 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const [suggestions, setSuggestions] = useState<string[]>([]);
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  const fromReading = useRef(false);
   const reading = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const conversationRequest = useRef<AbortController | null>(null);
 
   const beginRequest = useCallback(() => {
     conversationRequest.current?.abort();
+    setThreadFailure(null);
     const controller = new AbortController();
     conversationRequest.current = controller;
     return controller;
@@ -764,11 +816,20 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   useEffect(() => () => conversationRequest.current?.abort(), []);
 
   const loadThreads = useCallback(() => {
-    fetch("/api/ask?threads=1")
-      .then((r) => r.json())
-      .then((body) => setThreads((body.threads ?? []) as ThreadSummary[]))
-      .catch(() => {
-        /* the conversation list is an enhancement; asking works without it */
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    setListStatus("loading");
+    void readJson<{ threads: ThreadSummary[] }>("/api/ask?threads=1",
+      (body) => record(body) && records(body.threads), false, controller.signal)
+      .then(({ threads }) => {
+        if (controller.signal.aborted) return;
+        setThreads(threads);
+        setListStatus("ready");
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setListStatus(error instanceof ReadError && error.kind === "timeout" ? "timeout" : "unavailable");
       });
   }, []);
 
@@ -776,30 +837,46 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // dropped the conversation and left the reader looking at the site's shared
   // history instead of their own — the two were being served by one route.
   useEffect(() => {
+    if (initial || fromReading.current) return;
+    const question = followUpDraft(window.location.search);
+    if (question) {
+      // A story is a new topic, never a follow-up inside an unrelated saved thread.
+      fromReading.current = true;
+      setDraft({ question });
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      inputRef.current?.focus({ preventScroll: true });
+      return;
+    }
     let stored: string | null = null;
     try {
       stored = sessionStorage.getItem("ahr:conversation");
     } catch {
       stored = null;
     }
-    if (!stored || initial) return;
+    if (!stored) return;
 
     const controller = beginRequest();
-    fetch(`/api/ask?conversation=${encodeURIComponent(stored)}`, {
-      signal: controller.signal,
-    })
-      .then((response) => response.json())
-      .then((data) => {
-        const restored: AnswerPayload[] = data.turns ?? [];
-        if (controller.signal.aborted || restored.length === 0) return;
+    const id = stored;
+    readTurns(id, controller.signal)
+      .then((restored) => {
+        if (controller.signal.aborted) return;
+        if (!restored.length) {
+          setThreadFailure({ id, message: "上次对话暂无记录。" });
+          return;
+        }
         setTurns(restored);
-        setConversationId(stored);
+        setConversationId(id);
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        if (!controller.signal.aborted) setThreadFailure({ id, message: historyMessage(error) });
+      });
     return () => controller.abort();
   }, [beginRequest, initial]);
 
-  useEffect(loadThreads, [loadThreads]);
+  useEffect(() => {
+    loadThreads();
+    return () => listRequest.current?.abort();
+  }, [loadThreads]);
 
   const roundCount = turns.length + Number(loading);
   const roundIndex = selectedTurn ?? roundCount - 1;
@@ -835,6 +912,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   }
 
   function startFresh() {
+    setThreadFailure(null);
     conversationRequest.current?.abort();
     conversationRequest.current = null;
     setConversationId(null);
@@ -859,13 +937,12 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     if (loading) return;
     const { signal } = beginRequest();
     try {
-      const response = await fetch(
-        `/api/ask?conversation=${encodeURIComponent(id)}`,
-        { signal },
-      );
-      const data = await response.json();
-      const restored: AnswerPayload[] = data.turns ?? [];
-      if (signal.aborted || restored.length === 0) return;
+      const restored = await readTurns(id, signal);
+      if (signal.aborted) return;
+      if (!restored.length) {
+        setThreadFailure({ id, message: "这段对话暂无记录。" });
+        return;
+      }
       setTurns(restored);
       setConversationId(id);
       setSelectedTurn(null);
@@ -882,8 +959,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       }
       reading.current?.scrollTo({ top: 0 });
       inputRef.current?.focus({ preventScroll: true });
-    } catch {
-      if (!signal.aborted) setError({ message: "这段对话没能打开，请重试" });
+    } catch (error) {
+      if (!signal.aborted) setThreadFailure({ id, message: historyMessage(error) });
     }
   }
 
@@ -1055,10 +1132,28 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
           type="button"
           className="chat-new"
           onClick={startFresh}
-          disabled={turns.length === 0 && !pending && !error}
+          disabled={turns.length === 0 && !pending && !error && !threadFailure && !draft.question}
         >
           <span aria-hidden="true">+</span> 新建对话
         </button>
+        {threadFailure && (
+          <p className="history-notice" role="alert">
+            {threadFailure.message} <button className="read-retry" type="button" disabled={loading}
+              onClick={() => void resume(threadFailure.id)}>重新打开</button>
+          </p>
+        )}
+        {listStatus !== "ready" && (
+          <p className="history-notice" role="status">
+            {listStatus === "loading" ? "正在读取公开对话…" : listStatus === "timeout" ? "列表读取超时。" : "暂时无法读取列表。"}
+            {listStatus !== "loading" && (
+              <>
+                {threads.length > 0 && "当前显示上次读取的列表。"}
+                <button className="read-retry" type="button" onClick={loadThreads}>重试列表</button>
+              </>
+            )}
+          </p>
+        )}
+        {listStatus === "ready" && !otherThreads.length && <p className="history-notice">暂无其他公开对话</p>}
         {otherThreads.length > 0 && (
           <details
             className="ask-history"
@@ -1083,7 +1178,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                     <span className="ask-history-q">{row.title}</span>
                     <span className="ask-history-meta">
                       {row.turns} 轮
-                      {row.lastAskedAt && ` · ${formatDate(row.lastAskedAt)}`}
+                      {row.lastAskedAt && ` · 最后提问 ${formatDate(row.lastAskedAt)}`}
                     </span>
                   </button>
                 </li>
@@ -1100,6 +1195,16 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 第 {roundIndex + 1} / {roundCount} 轮
               </span>
               <div className="ask-round-controls">
+                {roundCount > 2 && (
+                  <select aria-label="跳转轮次" value={roundIndex}
+                    onChange={(event) => selectRound(Number(event.target.value))}>
+                    {Array.from({ length: roundCount }, (_, i) => (
+                      <option key={i} value={i}>
+                        第 {i + 1} 轮 · {(turns[i]?.question ?? pending?.question ?? "").slice(0, 30)}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   className="chat-secondary"
                   type="button"
@@ -1125,7 +1230,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
         <div className="chat-log" ref={reading}>
           {empty && (
             <div className="chat-empty">
-              <h2 className="chat-empty-title">示例问题</h2>
+              <h2 className="chat-empty-title">{draft.question ? "确认问题和检索时间后发送" : "从一条线索开始"}</h2>
+              <p>可按日期核对报道，点击回答中的编号查看原文段落。</p>
+              <h3>示例问题</h3>
               <div className="ask-examples" role="group" aria-label="示例问题">
                 {EXAMPLES.map((example) => (
                   <button

@@ -18,6 +18,22 @@ afterEach(() => {
 });
 
 describe("operations overview API", () => {
+  it("uses only the last good snapshot on a transient failure and clears it on access denial", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 })));
+    expect(await fetchOperationsOverview()).toEqual({ state: "ready", snapshot });
+    now.mockReturnValue(30_001);
+    expect(await fetchOperationsOverview()).toEqual({ state: "stale", snapshot });
+    now.mockReturnValue(35_002);
+    expect(await fetchOperationsOverview()).toEqual({ state: "unavailable" });
+    now.mockReturnValue(40_003);
+    expect(await fetchOperationsOverview()).toEqual({ state: "unavailable" });
+  });
+
   it("avoids the admin request when the server viewer credential is missing", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

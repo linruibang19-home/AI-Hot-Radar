@@ -1,3 +1,5 @@
+import { historyRequest } from "@/lib/ask-history";
+import { readResponse } from "@/lib/public-read";
 import { NextResponse } from "next/server";
 
 import { beginAttempt } from "./attempt";
@@ -30,36 +32,8 @@ export async function GET(request: Request) {
   // no chips is a fine outcome, an error is not.
   const url = new URL(request.url);
 
-  // A whole thread, for restoring a conversation after a reload.
-  const threadId = url.searchParams.get("conversation");
-  if (threadId) {
-    try {
-      const response = await fetch(
-        `${AI_SERVICE_URL}/rag/conversations/${encodeURIComponent(threadId)}`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) return NextResponse.json({ turns: [] });
-      return NextResponse.json(await response.json(), {
-        headers: { "cache-control": "no-store" },
-      });
-    } catch {
-      return NextResponse.json({ turns: [] });
-    }
-  }
-
-  // The conversation list. Threads, not turns: the resumable unit is the whole
-  // conversation, and a flat list of follow-ups shows the same 「那它呢」 three
-  // times with nothing saying what each one followed.
-  if (url.searchParams.get("threads")) {
-    try {
-      const response = await fetch(`${AI_SERVICE_URL}/rag/threads`, { cache: "no-store" });
-      if (!response.ok) return NextResponse.json({ threads: [] });
-      return NextResponse.json(await response.json(), {
-        headers: { "cache-control": "no-store" },
-      });
-    } catch {
-      return NextResponse.json({ threads: [] });
-    }
+  if (url.searchParams.get("conversation") || url.searchParams.get("threads")) {
+    return readResponse(historyRequest(AI_SERVICE_URL, url.searchParams));
   }
 
   const queryId = url.searchParams.get("suggestions");
@@ -67,7 +41,7 @@ export async function GET(request: Request) {
     try {
       const response = await fetch(
         `${AI_SERVICE_URL}/rag/suggestions/${encodeURIComponent(queryId)}`,
-        { cache: "no-store" },
+        { cache: "no-store", signal: AbortSignal.timeout(8000) },
       );
       if (!response.ok) return NextResponse.json({ suggestions: [] });
       return NextResponse.json(await response.json(), {
@@ -78,21 +52,7 @@ export async function GET(request: Request) {
     }
   }
 
-  // Conversation history. The rows have been accumulating in `rag_query` since
-  // the first question; this is the read path that was missing, which is why
-  // every answer used to vanish with the page that showed it.
-  try {
-    const response = await fetch(`${AI_SERVICE_URL}/rag/history`, { cache: "no-store" });
-    if (!response.ok) {
-      return NextResponse.json({ conversations: [] }, { status: 200 });
-    }
-    return NextResponse.json(await response.json(), {
-      headers: { "cache-control": "no-store" },
-    });
-  } catch {
-    // History is an enhancement: failing to load it must not break the page.
-    return NextResponse.json({ conversations: [] }, { status: 200 });
-  }
+  return readResponse(historyRequest(AI_SERVICE_URL, url.searchParams));
 }
 
 /**

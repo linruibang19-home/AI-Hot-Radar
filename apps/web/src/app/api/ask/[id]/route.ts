@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
+import { readResponse } from "@/lib/public-read";
 
-import { fetchSavedAnswer } from "@/lib/saved-answer";
+import { readSavedAnswer } from "@/lib/saved-answer";
 
 /**
  * One stored conversation, by id.
@@ -18,18 +18,5 @@ export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
 
-  try {
-    const response = await fetchSavedAnswer(id);
-    if (response.status === 404) {
-      return NextResponse.json({ error: "not found" }, { status: 404 });
-    }
-    if (!response.ok) {
-      return NextResponse.json({ error: "unavailable" }, { status: 502 });
-    }
-    return NextResponse.json(await response.json(), {
-      headers: { "cache-control": "no-store" },
-    });
-  } catch {
-    return NextResponse.json({ error: "unavailable" }, { status: 502 });
-  }
+  return readResponse(readSavedAnswer(id));
 }

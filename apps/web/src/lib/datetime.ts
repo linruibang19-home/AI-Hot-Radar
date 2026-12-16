@@ -71,7 +71,7 @@ export function formatPublicationTime(
   publishedAt?: string | null,
   observedAt?: string | null,
 ): string {
-  if (sourceId.startsWith("arxiv-")) return "当日发布";
+  if (publishedAt && sourceId.startsWith("arxiv-")) return "当日发布";
   return formatTime(publishedAt ?? observedAt);
 }
 
