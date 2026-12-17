@@ -16,9 +16,10 @@ import contextlib
 import json
 import logging
 import re
+import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -41,6 +42,7 @@ from ahr.rag.answer import (
     Answer,
     Citation,
     Evidence,
+    apply_numeric_edits,
     bind_citations,
     build_numeric_audit_prompt,
     build_user_prompt,
@@ -52,6 +54,7 @@ from ahr.rag.answer import (
     needs_numeric_relation_audit,
     parse_model_output,
     parse_numeric_audit_output,
+    public_evidence_text,
     summarise_considered,
 )
 from ahr.rag.cache import (
@@ -198,6 +201,41 @@ def add_stage_event(name: str, elapsed_ms: int, detail: dict[str, Any]) -> None:
         logger.warning("could not record retrieval stage")
 
 
+async def _db_read[T](connection: Any, read: Callable[[], T]) -> T:
+    """Let SSE and other requests run during a synchronous PostgreSQL read.
+
+    Each caller waits for its own read on the existing transaction. Never
+    close/rollback the connection while a thread still owns its cursor.
+    """
+    cancelled = threading.Event()
+
+    def run() -> T:
+        if cancelled.is_set():  # Cancelled while waiting for a worker slot.
+            raise asyncio.CancelledError
+        return read()
+
+    worker = asyncio.create_task(asyncio.to_thread(run))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        cancelled.set()
+
+        # asyncio cancellation alone cannot stop a libpq call. A cancel request
+        # is best effort and must finish before this connection can be reused.
+        async def drain() -> None:
+            if not worker.done():
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(connection.cancel_safe, timeout=2.0)
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await worker
+
+        cleanup = asyncio.create_task(drain())
+        while not cleanup.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(cleanup)
+        raise
+
+
 async def _noop_stage(name: str, detail: dict[str, Any]) -> None:
     return None
 
@@ -289,6 +327,26 @@ def _window_of(answer: Answer) -> tuple[str, str] | None:
     return (time_range.start.isoformat(), time_range.end.isoformat())
 
 
+@contextlib.contextmanager
+def _measure_call(timing_ms: dict[str, int], name: str) -> Iterator[None]:
+    """Keep failed calls visible too, without double-counting stage totals."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        timing_ms[name] = int((time.monotonic() - started) * 1000)
+
+
+def _record_stage_tokens(metrics: dict[str, Any], name: str, usage: TokenUsage) -> None:
+    """Snapshot before merging into the billable total. Omit unreported usage."""
+    if usage.prompt_tokens or usage.completion_tokens or usage.cached_tokens:
+        metrics.setdefault("stage_tokens", {})[name] = {
+            "prompt": usage.prompt_tokens,
+            "completion": usage.completion_tokens,
+            "cached": usage.cached_tokens,
+        }
+
+
 async def _generate(
     llm: LlmClient,
     *,
@@ -296,6 +354,7 @@ async def _generate(
     user_prompt: str,
     evidence: list[Evidence],
     on_delta: DeltaReporter | None,
+    timing_ms: dict[str, int] | None = None,
 ) -> tuple[str, TokenUsage]:
     """Produce the model's raw response, streaming it out when someone is listening.
 
@@ -313,20 +372,29 @@ async def _generate(
     extractor = JsonStringExtractor("answer_markdown")
     stream = AnswerStream(evidence)
     raw: list[str] = []
+    stream_started = time.monotonic()
+
+    def record_first(key: str) -> None:
+        if timing_ms is not None and key not in timing_ms:
+            timing_ms[key] = int((time.monotonic() - stream_started) * 1000)
 
     async for piece in llm.stream_summarize(
         system_prompt=system_prompt, user_prompt=user_prompt, usage=usage, json_mode=True
     ):
+        if piece.strip():
+            record_first("generation_first_content")
         raw.append(piece)
         prose = extractor.feed(piece)
         if not prose:
             continue
         visible = stream.feed(prose)
         if visible:
+            record_first("generation_first_draft")
             await on_delta(visible)
 
     tail = stream.finish()
     if tail:
+        record_first("generation_first_draft")
         await on_delta(tail)
 
     return "".join(raw), usage
@@ -411,12 +479,15 @@ async def retrieve(
     await mark("embed", step, cached=query_vector is not None)
 
     step = time.monotonic()
-    dense = dense_search(
+    dense = await _db_read(
         connection,
-        vector,
-        limit=VECTOR_PASSAGE_TOP_K,
-        window=filter_window,
-        published_only=published_only,
+        lambda: dense_search(
+            connection,
+            vector,
+            limit=VECTOR_PASSAGE_TOP_K,
+            window=filter_window,
+            published_only=published_only,
+        ),
     )
     await mark("dense", step, found=len(dense))
 
@@ -425,38 +496,47 @@ async def retrieve(
     # question 「智谱最近发布了什么」 also search for GLM and Zhipu — and keyword
     # retrieval is the channel that matches strings, so the expansion has to
     # reach it before it runs.
-    query_entities = (
-        frozenset({followup_entity_id})
-        if followup_entity_id
-        else resolve_query_entities(connection, question)
-    )
-    query_family_entities = expand_vendor_entity_ids(connection, query_entities)
-    aliases = expand_vendor_aliases(connection, query_entities)
-    names = entity_names(connection, query_entities)
+    def resolve_terms() -> tuple[frozenset[str], list[str], list[str]]:
+        query_entities = (
+            frozenset({followup_entity_id})
+            if followup_entity_id
+            else resolve_query_entities(connection, question)
+        )
+        family = expand_vendor_entity_ids(connection, query_entities)
+        aliases = expand_vendor_aliases(connection, query_entities)
+        return family, aliases, entity_names(connection, query_entities)
+
+    query_family_entities, aliases, names = await _db_read(connection, resolve_terms)
 
     step = time.monotonic()
-    sparse = sparse_search(
+    sparse = await _db_read(
         connection,
-        question,
-        limit=KEYWORD_FTS_TOP_K,
-        window=filter_window,
-        extra_terms=aliases,
-        entity_terms=names + aliases,
-        published_only=published_only,
+        lambda: sparse_search(
+            connection,
+            question,
+            limit=KEYWORD_FTS_TOP_K,
+            window=filter_window,
+            extra_terms=aliases,
+            entity_terms=names + aliases,
+            published_only=published_only,
+        ),
     )
     await mark("sparse", step, found=len(sparse), aliases=len(aliases))
 
     channels: dict[str, list[ChunkHit]] = {"dense": dense, "sparse": sparse}
     if temporal_window is not None:
         step = time.monotonic()
-        temporal = temporal_search(
+        temporal = await _db_read(
             connection,
-            window=temporal_window,
-            limit=TEMPORAL_SQL_TOP_K,
-            content_type=temporal_content_type,
-            official_only=temporal_official_only,
-            entity_ids=query_family_entities,
-            published_only=published_only,
+            lambda: temporal_search(
+                connection,
+                window=temporal_window,
+                limit=TEMPORAL_SQL_TOP_K,
+                content_type=temporal_content_type,
+                official_only=temporal_official_only,
+                entity_ids=query_family_entities,
+                published_only=published_only,
+            ),
         )
         temporal_channel = "entity_temporal" if query_family_entities else "temporal"
         channels[temporal_channel] = temporal
@@ -467,7 +547,8 @@ async def retrieve(
 
     step = time.monotonic()
     fused = reciprocal_rank_fusion(channels)
-    metadata = load_item_metadata(connection, sorted({h.content_item_id for h in fused}))
+    item_ids = sorted({h.content_item_id for h in fused})
+    metadata = await _db_read(connection, lambda: load_item_metadata(connection, item_ids))
     if followup_entity_id:
         # An accepted official release can be tagged with its repository slug
         # or vendor rather than the SDK name used in the conversation. Only
@@ -483,7 +564,8 @@ async def retrieve(
                 is not None
                 and start <= published < end
             ]
-            facts = load_chunk_facts(connection, [hit.chunk_id for hit in in_window])
+            chunk_ids = [hit.chunk_id for hit in in_window]
+            facts = await _db_read(connection, lambda: load_chunk_facts(connection, chunk_ids))
             exact = release_candidates(question, required_release_version, in_window, facts)
             exact_release_ids = {hit.chunk_id for hit in exact or ()}
         excluded = {
@@ -533,7 +615,9 @@ async def retrieve(
     step = time.monotonic()
     if reranker is not None and hits:
         candidates = hits[: route.rerank_candidates]
-        texts = load_chunk_texts(connection, [h.chunk_id for h in candidates])
+        texts = await _db_read(
+            connection, lambda: load_chunk_texts(connection, [h.chunk_id for h in candidates])
+        )
         documents = [texts.get(h.chunk_id, h.title) for h in candidates]
         try:
             scored = await reranker.rerank(question, documents, top_n=DEFAULT_TOP_N)
@@ -851,7 +935,7 @@ def _replay(payload: dict[str, Any], *, outcome: str, similarity: float | None) 
             number=int(row.get("number", index + 1)),
             chunk_id=str(row.get("chunkId", "")),
             content_item_id=str(row.get("itemId", "")),
-            claim_text=str(row.get("claim") or ""),
+            claim_text=public_evidence_text(str(row.get("claim") or "")),
             title=str(row.get("title") or ""),
             source_name=str(row.get("sourceName") or ""),
             canonical_url=str(row.get("url") or ""),
@@ -868,9 +952,9 @@ def _replay(payload: dict[str, Any], *, outcome: str, similarity: float | None) 
 
     answer = Answer(
         question=str(payload.get("question", "")),
-        answer_markdown=str(payload.get("answerMarkdown", "")),
+        answer_markdown=public_evidence_text(str(payload.get("answerMarkdown", ""))),
         citations=citations,
-        limitations=[str(x) for x in payload.get("limitations") or []],
+        limitations=[public_evidence_text(str(x)) for x in payload.get("limitations") or []],
         refused=False,
         # Rehydrated, not dropped: without it the page loses the query type and
         # the resolved time window, which are exactly what shows a reader that
@@ -923,8 +1007,11 @@ async def _from_cache(
         strict_inherited_window=followup_entity_id is not None,
     )
     current_pricing = current_deepseek_pricing(question)
-    corpus = corpus_fingerprint(
-        connection, freshness_required=plan.freshness_required or current_pricing
+    corpus = await _db_read(
+        connection,
+        lambda: corpus_fingerprint(
+            connection, freshness_required=plan.freshness_required or current_pricing
+        ),
     )
     window = plan.time_range
     scope = (
@@ -1060,7 +1147,7 @@ def _mark_generation_failure(
 
 
 def _audit_candidate(
-    reply: dict[str, Any] | None, draft: dict[str, Any]
+    reply: dict[str, Any] | None, draft: dict[str, Any], evidence: list[Evidence] | None = None
 ) -> tuple[dict[str, Any] | None, str]:
     """What an audit reply proposes to publish, and whether it was a verdict or a rewrite.
 
@@ -1070,6 +1157,8 @@ def _audit_candidate(
     """
     if reply is not None and reply.get("verdict") == "ok":
         return draft, "ok"
+    if reply is not None and reply.get("verdict") == "edit":
+        return apply_numeric_edits(draft, reply["edits"], evidence or []), "edited"
     return reply, "rewritten"
 
 
@@ -1094,6 +1183,8 @@ def _finish(result: Answer, started: float, trace: RetrievalTrace) -> None:
         for key in (
             "retrieval_ms",
             "stages_ms",
+            "timing_ms",
+            "stage_tokens",
             "prompt_tokens",
             "completion_tokens",
             "cached_tokens",
@@ -1155,6 +1246,10 @@ async def answer_question(
     report = on_stage or _noop_stage
     trace = RetrievalTrace()
     await report("prepare", {"started": True})
+    if on_stage is not None:
+        # An unbounded SSE queue does not yield on put. Let its consumer
+        # send the initial frame before opening the synchronous connection.
+        await asyncio.sleep(0)
     standby = StandbyPurpose.ANSWER if allow_paid_standby else None
 
     with (
@@ -1340,6 +1435,9 @@ async def answer_question(
                 await _extend_thread(cached, turns, conversation_id)
             return cached
 
+        # These are offsets and sub-stage durations, not extra work to be
+        # summed with stages_ms in the operations dashboard.
+        timing_ms = {"before_retrieval": int((time.monotonic() - started) * 1000)}
         await report("retrieve", {"started": True})
         if queries and brief_plan is not None and brief_plan.time_range is not None:
             result = await _answer_model_brief(
@@ -1390,6 +1488,7 @@ async def answer_question(
             corpus_cutoff=corpus_cutoff,
         )
         metrics["cache"] = cache_metrics
+        metrics["timing_ms"] = timing_ms
         step = time.monotonic()
         daily_brief = bool(
             retrieval_plan.time_range and retrieval_plan.time_range.basis == "published_time"
@@ -1533,6 +1632,7 @@ async def answer_question(
                         user_prompt=build_user_prompt(question, evidence, retrieval_plan),
                         evidence=evidence,
                         on_delta=None if current_pricing else on_delta,
+                        timing_ms=timing_ms,
                     )
         except LlmUnavailableError as exc:
             _mark_generation_failure(metrics, exc, step)
@@ -1558,6 +1658,7 @@ async def answer_question(
 
         metrics["stages_ms"]["generate"] = int((time.monotonic() - step) * 1000)
 
+        _record_stage_tokens(metrics, "generate", usage)
         await report("generate", {"finished": True, "ms": metrics["stages_ms"]["generate"]})
         parsed = parse_model_output(raw)
         numeric_audit = {"triggered": False, "status": "skipped", "ms": 0}
@@ -1568,17 +1669,20 @@ async def answer_question(
             audit_started = time.monotonic()
             try:
                 audit_prompt = build_numeric_audit_prompt(question, parsed, evidence)
-                with standby_for(standby):
+                with standby_for(standby), _measure_call(timing_ms, "numeric_first"):
                     audited_raw, audited_usage = await llm.summarize(
                         system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
                         user_prompt=audit_prompt,
                         json_mode=True,
                         temperature=0.0,
                     )
+                _record_stage_tokens(metrics, "numeric_first", audited_usage)
                 numeric_audit["attempts"] = 1
                 usage.merge(audited_usage)
 
-                audited, verdict = _audit_candidate(parse_numeric_audit_output(audited_raw), parsed)
+                audited, verdict = _audit_candidate(
+                    parse_numeric_audit_output(audited_raw), parsed, evidence
+                )
                 first_failure = _numeric_audit_rejection(audited)
                 if audited is not None and first_failure is None:
                     numeric_audit["status"] = "passed"
@@ -1592,7 +1696,7 @@ async def answer_question(
                     failures = [first_failure or "unparseable"]
                     numeric_audit["failures"] = failures
                     await report("numeric_audit", {"started": True, "attempt": 2})
-                    with standby_for(standby):
+                    with standby_for(standby), _measure_call(timing_ms, "numeric_repair"):
                         repair_raw, repair_usage = await llm.summarize(
                             system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
                             user_prompt=(
@@ -1603,11 +1707,12 @@ async def answer_question(
                             json_mode=True,
                             temperature=0.0,
                         )
+                    _record_stage_tokens(metrics, "numeric_repair", repair_usage)
                     numeric_audit["attempts"] = 2
                     usage.merge(repair_usage)
 
                     repaired, verdict = _audit_candidate(
-                        parse_numeric_audit_output(repair_raw), parsed
+                        parse_numeric_audit_output(repair_raw), parsed, evidence
                     )
                     second_failure = _numeric_audit_rejection(repaired)
                     if repaired is not None and second_failure is None:
@@ -2266,13 +2371,14 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "queryId": row[0],
         "question": row[1],
-        "answerMarkdown": row[2] or "",
+        # Legacy refusals can still carry an unverified draft in storage.
+        "answerMarkdown": "" if refused else public_evidence_text(row[2] or ""),
         "refused": refused,
         "refusalReason": refusal,
         # V015. Before that column existed this was hard-coded to `[]`, so a
         # permalink showed the answer with its qualifications stripped off —
         # a more confident version of what was actually said.
-        "limitations": row[7] or [],
+        "limitations": [public_evidence_text(note) for note in (row[7] or [])],
         "plan": plan,
         "metrics": metrics,
         "kind": "clarification" if metrics.get("route") == "clarification" else "rag",
@@ -2282,7 +2388,12 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         # to let the reader keep asking from there.
         "conversationId": row[8],
         "rewrittenQuestion": issued if issued and issued != row[1] else None,
-        "citations": row[9] or [],
+        "citations": [
+            {**item, "claim": public_evidence_text(item["claim"])}
+            if isinstance(item.get("claim"), str)
+            else item
+            for item in row[9] or []
+        ],
         # Not persisted: `considered` is a retrieval-time view, and storing
         # it would duplicate rows that already exist as content_item.
         "considered": [],

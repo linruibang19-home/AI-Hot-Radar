@@ -56,6 +56,15 @@ def test_excerpts_are_read_after_every_gate_that_can_empty_the_citations() -> No
 def test_a_replayed_answer_keeps_its_excerpts() -> None:
     """A cache hit *is* that answer. Rebuilding its citations without the
     excerpt would make the replay quietly less checkable than the original."""
-    source = inspect.getsource(service)
-    rebuild = source[source.index('claim_text=str(row.get("claim")') :][:900]
-    assert 'excerpt=str(row.get("excerpt") or "")' in rebuild
+    original = "E3 将这组数字标为估算。"
+    payload = {
+        "answerMarkdown": "E3 将这组数字标为估算 [1]。",
+        "citations": [{"number": 1, "claim": original, "excerpt": original}],
+        "limitations": [original],
+    }
+    for outcome in ("exact", "semantic"):
+        replay = service._replay(payload, outcome=outcome, similarity=None)
+        assert replay.answer_markdown == "该来源将这组数字标为估算 [1]。"
+        assert replay.limitations == ["该来源将这组数字标为估算。"]
+        assert replay.citations[0].claim_text == replay.limitations[0]
+        assert replay.citations[0].excerpt == original

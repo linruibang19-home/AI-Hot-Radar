@@ -57,6 +57,7 @@ ADR 只回答“为什么这样选、否决了什么、什么证据会触发回�
 | 运维工作台开放只读查看 | [0058](0058-public-read-only-operations.md) |
 | 独立校验备份并公开只读状态 | [0059](0059-read-only-backup-verification.md) |
 | 事件身份与聚类窗口分离 | [0060](0060-stable-story-links.md) |
+| 局部数字修正与关键词执行计划 | [0061](0061-bounded-numeric-edits-and-keyword-plan.md) |
 
 ## 维护规则
 

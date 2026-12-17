@@ -184,20 +184,29 @@ def corpus_fingerprint(connection: Any, *, freshness_required: bool) -> str:
       published; pinning it to the exact corpus was buying invalidation that
       protected against nothing, and the TTL still caps how old it can get.
     """
+    # max(COALESCE(published_at, observed_at)), split so PostgreSQL can use
+    # the publication index. Only undated rows may contribute observed_at.
+    # GREATEST ignores NULLs in PostgreSQL, including an empty fallback set.
+    newest_sql = """
+        GREATEST((SELECT max(published_at) FROM content_item),
+                 (SELECT max(observed_at) FROM content_item WHERE published_at IS NULL))
+    """
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT (SELECT count(*) FROM content_chunk
-                     WHERE is_active AND embedding IS NOT NULL),
-                   (SELECT max(COALESCE(published_at, observed_at)) FROM content_item)
-            """
-        )
-        row = cursor.fetchone() or (0, None)
+        if freshness_required:
+            # Both counts use V026 partial indexes on a single statement snapshot.
+            cursor.execute(
+                f"""
+                SELECT (SELECT count(*) FROM content_chunk WHERE is_active)
+                     - (SELECT count(*) FROM content_chunk WHERE is_active AND embedding IS NULL),
+                       {newest_sql}
+                """
+            )
+            row = cursor.fetchone() or (0, None)
+            return _digest("exact", str(row[0]), str(row[1]))
 
-    if freshness_required:
-        return _digest("exact", str(row[0]), str(row[1]))
-
-    newest = row[1]
+        # Daily keys never depend on the chunk count.
+        cursor.execute(f"SELECT {newest_sql}")
+        newest = (cursor.fetchone() or (None,))[0]
     day = newest.astimezone(DISPLAY_TIMEZONE).date().isoformat() if newest else "empty"
     return _digest("daily", day)
 
@@ -275,7 +284,7 @@ async def put_embedding(
 # Separate from `CACHE_VERSION` on purpose: that one also namespaces the
 # embedding cache, whose 7-day entries are still perfectly valid here and cost
 # a provider round trip each to rebuild.
-ANSWER_PIPELINE_VERSION = "grounded-9"
+ANSWER_PIPELINE_VERSION = "grounded-10"
 
 
 def answer_key(

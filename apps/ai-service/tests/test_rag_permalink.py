@@ -161,10 +161,11 @@ def test_a_refusal_replays_as_a_refusal() -> None:
     """A stored refusal must not come back looking like an empty answer: the
     locked constraint is that "there is not enough evidence" is an outcome, and
     a permalink that dropped it would be showing something that never happened."""
-    row = (*ROW[:2], "", "REFUSED", *ROW[4:])
+    row = (*ROW[:2], "旧版未通过核验的草稿", "REFUSED", *ROW[4:])
     conversation = _as_conversation(row)
 
     assert conversation["refused"] is True
+    assert conversation["answerMarkdown"] == ""
     assert conversation["refusalReason"]
 
 

@@ -396,7 +396,7 @@ def test_a_citation_takes_the_narrowest_claim_that_names_it() -> None:
     )
 
     by_chunk = {c.chunk_id: c.claim_text for c in citations}
-    assert by_chunk["chunk-1"] == "E1 说的具体事实"
+    assert by_chunk["chunk-1"] == "该来源说的具体事实"
     # E2 was only ever named by the broad claim, so it keeps it.
     assert by_chunk["chunk-2"] == "证据里没有这个东西"
 

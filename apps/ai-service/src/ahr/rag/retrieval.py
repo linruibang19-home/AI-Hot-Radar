@@ -627,9 +627,9 @@ def _select_query_terms(
     stop-word list; it turns out to serve this too.
     """
     with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT count(*) FROM content_chunk WHERE is_active AND search_vector IS NOT NULL"
-        )
+        # V014 generates both tsvectors from non-null input, even for an
+        # empty body. Counting active rows alone can use the V026 partial index.
+        cursor.execute("SELECT count(*) FROM content_chunk WHERE is_active")
         total = cursor.fetchone()[0] or 0
         if total == 0:
             return 0, []
@@ -783,8 +783,6 @@ def sparse_search(
     if not terms:
         return []
 
-    tsquery = " | ".join(_escape_lexeme(lexeme) for lexeme, _ in terms)
-
     # Reuse N from the frequency ceiling so IDF does not repeat the corpus count.
     lexemes = [lexeme for lexeme, _ in terms]
     # Lexemes contributed by a resolved entity or one of its vendor aliases.
@@ -804,73 +802,48 @@ def sparse_search(
         for lexeme, df in terms
     ]
 
-    # Each lexeme's tsquery is parsed once, in `term`, rather than once per
-    # matching chunk and term. Same rows and scores on 167 real questions;
-    # about 12 percent faster (p50 142 -> 126 ms locally). Most of the
-    # channel's cost is matching, not parsing. This note stays out of the SQL:
-    # psycopg reads a percent sign inside a SQL comment as a placeholder.
-    #
-    # `matched` takes the GIN index first and only then joins, for the reason the
-    # dense path ranks before joining. With the match in the join list, production
-    # (v0.1.30, 42k chunks) estimated the item-revision join at 1 row, where 7,521
-    # come back, and chose a nested loop that fetched every chunk of every
-    # revision to test the tsquery on it: 48,521 pages read, 13.4 s for
-    # 「MXFP4 量化是什么？」 — against 0.15 s locally, where the whole table sits in
-    # memory. Materialising the index scan pins the order. Same rows, same scores.
+    # ADR-0061. Each term contributes its IDF once per matching chunk.
+    # Summing in input order preserves float ties. Keep the current revision
+    # and ownership joins in separate steps; combining their two correlated
+    # keys led PostgreSQL to expect one row and rescan thousands of matches.
     with connection.cursor() as cursor:
         cursor.execute(
             """
             WITH term AS MATERIALIZED (
-                SELECT t.idf, to_tsquery('simple', t.lexeme) AS query
-                  FROM unnest(%s::text[], %s::float8[]) AS t(lexeme, idf)
+                SELECT t.idf, t.ord, to_tsquery('simple', t.lexeme) AS query
+                  FROM unnest(%s::text[], %s::float8[]) WITH ORDINALITY AS t(lexeme, idf, ord)
             ),
             matched AS MATERIALIZED (
-                SELECT ch.id, ch.content_revision_id, ch.search_vector
-                  FROM content_chunk ch
-                 WHERE ch.is_active
-                   AND ch.search_vector @@ to_tsquery('simple', %s)
+                SELECT ch.id, ch.content_revision_id, sum(term.idf ORDER BY term.ord) AS rank
+                  FROM term
+                  JOIN content_chunk ch ON ch.is_active AND ch.search_vector @@ term.query
+                 GROUP BY ch.id
+            ),
+            eligible AS MATERIALIZED (
+                SELECT ch.id, ch.content_revision_id, ch.rank, ci.id AS item_id,
+                       COALESCE(ci.zh_title, ci.title) AS title,
+                       s.name, s.id AS source_id, s.source_tier
+                  FROM matched ch
+                  JOIN content_item ci ON ci.current_revision_id = ch.content_revision_id
+                  JOIN source s ON s.id = ci.source_id
+                 WHERE ci.duplicate_of_id IS NULL
+                   AND (NOT %s OR ci.published_at IS NOT NULL)
+                   AND (%s::timestamptz IS NULL
+                        OR COALESCE(ci.published_at, ci.observed_at) >= %s)
+                   AND (%s::timestamptz IS NULL
+                        OR COALESCE(ci.published_at, ci.observed_at) < %s)
             )
-            SELECT ch.id::text,
-                   ci.id::text,
-                   -- IDF-weighted overlap, not `ts_rank_cd`.
-                   --
-                   -- `ts_rank_cd` has no IDF: every matched lexeme counts the
-                   -- same. Measured consequence — asked 「智谱最近发布了什么」
-                   -- the query ORs `智谱` (df 3) with the CJK bigrams `最近`,
-                   -- `发布` and `什么`, which clear the 0.15 document-frequency
-                   -- ceiling honestly and then outweigh the one term that
-                   -- identifies the vendor. The channel returned 40 rows led by
-                   -- 「自托管开源模型指南」 and 「推理工程大师课」, and the answer
-                   -- said Zhipu had released nothing.
-                   --
-                   -- Summing ln(N/df) over the terms a chunk actually matches is
-                   -- what BM25 would do about it, and it needs no new index: the
-                   -- frequencies were already computed to build this query.
-                   (SELECT COALESCE(sum(term.idf), 0)
-                      FROM term
-                     WHERE ch.search_vector @@ term.query) AS rank,
-                   COALESCE(ci.zh_title, ci.title),
-                   s.name,
-                   s.id,
-                   s.source_tier
-              FROM matched ch
+            SELECT ch.id::text, ch.item_id::text, ch.rank,
+                   ch.title, ch.name, ch.source_id, ch.source_tier
+              FROM eligible ch
               JOIN content_revision cr ON cr.id = ch.content_revision_id
-              JOIN content_item ci ON ci.id = cr.content_item_id
-                                  AND ci.current_revision_id = cr.id
-              JOIN source s ON s.id = ci.source_id
-             WHERE ci.duplicate_of_id IS NULL
-               AND (NOT %s OR ci.published_at IS NOT NULL)
-               AND (%s::timestamptz IS NULL
-                    OR COALESCE(ci.published_at, ci.observed_at) >= %s)
-               AND (%s::timestamptz IS NULL
-                    OR COALESCE(ci.published_at, ci.observed_at) < %s)
-             ORDER BY rank DESC, ch.id
+                                      AND cr.content_item_id = ch.item_id
+             ORDER BY ch.rank DESC, ch.id
              LIMIT %s
             """,
             (
                 lexemes,
                 idfs,
-                tsquery,
                 published_only,
                 window[0] if window else None,
                 window[0] if window else None,
