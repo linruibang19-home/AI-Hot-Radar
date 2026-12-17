@@ -3,7 +3,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { AnswerTrace, LiveProgress } from "@/components/AnswerTrace";
+import { AskStarters, RadarMark } from "@/components/AskStarters";
+import { AnswerTrace, LiveProgress, CompletedProgress } from "@/components/AnswerTrace";
 import { dayKey, formatDate } from "@/lib/datetime";
 import { ReadError, readJson, record, records } from "@/lib/public-read";
 import { savedAnswer } from "@/lib/ask-history";
@@ -97,6 +98,7 @@ export interface AnswerPayload {
   rewrittenQuestion?: string | null;
   metrics?: {
     total_ms?: number;
+    numeric_audit?: { status?: string; changed?: boolean };
     refusal_cause?: string;
     evidence?: number;
     degraded?: string[];
@@ -252,37 +254,6 @@ function sourcesSummary(citations: Citation[]) {
   return parts.join(" · ");
 }
 
-/**
- * Starter questions, each chosen to demonstrate a different property.
- *
- * The page shipped with none, so a first-time visitor faced an empty box with
- * no idea what this corpus can answer — and the refusal example in particular
- * is something nobody would think to try, while being the behaviour that most
- * distinguishes this from a chat box.
- *
- * Tied to the live corpus: the first three are answerable today and the fourth
- * names a model that does not exist. Re-check them when the corpus moves on;
- * an example that has gone stale is worse than no example.
- */
-const EXAMPLES: { question: string; shows: string }[] = [
-  {
-    question: "使用 MXFP4 量化的是哪个模型？",
-    shows: "精确型号——纯语义检索会召回成 NVFP4",
-  },
-  {
-    question: "Anthropic 的模型测试引发了几起真实事故？",
-    shows: "4 家独立信源佐证同一事件",
-  },
-  {
-    question: "最近一周 llama.cpp 修复了哪些问题？",
-    shows: "「最近一周」被解析成绝对时间区间",
-  },
-  {
-    question: "Qwen4-Ultra 的参数量是多少？",
-    shows: "语料里没有 → 拒答而不是编造",
-  },
-];
-
 const TIERS: Record<string, { label: string; className: string }> = {
   primary: { label: "一手", className: "tier-primary" },
   secondary: { label: "媒体", className: "tier-secondary" },
@@ -299,8 +270,9 @@ interface StageEvent {
   /** `cache` only: which layer answered. */
   outcome?: string;
   similarity?: number;
-  /** `generate` reports when it begins, because it is the one stage whose end
-      coincides with the answer. Every other stage reports on completion. */
+  finished?: boolean;
+  status?: string;
+  attempt?: number;
   started?: boolean;
 }
 
@@ -503,6 +475,7 @@ function ChatTurn({
   children?: React.ReactNode;
 }) {
   const [citation, setCitation] = useState<Citation | null>(null);
+  const [copyLabel, setCopyLabel] = useState("复制");
   const activeCite = citation?.number ?? null;
   const citationTier = citation && TIERS[citation.sourceTier];
   const citationTrigger = useRef<HTMLButtonElement>(null);
@@ -550,21 +523,43 @@ function ChatTurn({
       <header className="chat-ask">
         <h2 className="chat-question">{turn.question}</h2>
         {turn.askedAt && <time className="chat-time" dateTime={turn.askedAt}>提问于 {formatDate(turn.askedAt)}</time>}
+        {turn.kind !== "clarification" && turn.plan && (
+          <div className="ask-plan">
+            <span className="ask-plan-range">
+              {range && turn.plan.freshness_required === false ? "时间参考" : "检索范围"}
+              {" · "}
+              {range ? range.calendar?.text ?? "时间范围未知" : "全部时间"}
+            </span>
+            {children}
+          </div>
+        )}
+        {onEditQuestion && !turn.refused && (
+          <button className="chat-secondary" type="button" onClick={onEditQuestion}>编辑问题</button>
+        )}
       </header>
-
+      <CompletedProgress turn={turn} />
       <div className="chat-reply">
         <div className="ask-answer">
-          {turn.kind !== "clarification" && turn.plan && (
-            <div className="ask-plan">
-              <span className="ask-plan-range">
-                {range && turn.plan.freshness_required === false ? "时间参考" : "检索范围"}
-                {" · "}
-                {range ? range.calendar?.text ?? "时间范围未知" : "全部时间"}
-              </span>
-              {children}
-            </div>
-          )}
-
+          <div className="reply-head">
+            <h3>{turn.kind === "clarification" ? "需要确认" : turn.refused ? "回答说明" : "回答"}</h3>
+            {!turn.refused && turn.kind !== "clarification" && (
+              <>
+                {turn.citations.length > 0 && !turn.weakRetrieval &&
+                  turn.citations.every(c => (c.supportScore ?? 0) >= SUPPORT_THRESHOLD) &&
+                  <span>{turn.citations.length} 条引用已核验</span>}
+                <button type="button" className="chat-secondary" onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText([turn.answerMarkdown, ...turn.citations.map(
+                      c => "[" + c.number + "] " + c.title + " " + c.url,
+                    )].join("\n"));
+                    setCopyLabel("已复制");
+                  } catch {
+                    setCopyLabel("复制失败，请手动选择");
+                  }
+                }}>{copyLabel}</button>
+              </>
+            )}
+          </div>
           {/* The site answering about itself. Marked rather than blended in: it
               has no citations by construction, and a reader who has been told
               every fact carries a source should be able to see why this one
@@ -771,7 +766,8 @@ function ChatTurn({
               onClick={(event) => focusCitation(row.number, event.currentTarget)}>
               <span>{row.number}</span>
               <span>
-                <b>{row.sourceName}</b><small>{row.title}</small>
+                <small>{row.sourceName} {TIERS[row.sourceTier]?.label} {row.publishedAt && dayKey(row.publishedAt)?.slice(5)}</small>
+                <b>{row.title}</b>
                 {row.excerpt && <span className="source-preview">{citationSnippet(row.excerpt)}</span>}
               </span>
             </button>
@@ -797,7 +793,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const loading = pending !== null;
   const [error, setError] = useState<AskError | null>(null);
   const [stages, setStages] = useState<StageEvent[]>([]);
-  // Text already checked by the server, shown while waiting for the final
+  // Provisional text while the server validates numbers and assembles the final
   // answer and its citations. A disconnected turn leaves no partial answer.
   const [streamed, setStreamed] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -814,10 +810,11 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   // renders, so the answer is never slower for them.
   const [suggestions, setSuggestions] = useState<string[]>([]);
 
+  const [filter, setFilter] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const fromReading = useRef(false);
   const reading = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const conversationRequest = useRef<AbortController | null>(null);
 
   const beginRequest = useCallback(() => {
@@ -927,6 +924,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   }
 
   function startFresh() {
+    setFilter("");
     setThreadFailure(null);
     conversationRequest.current?.abort();
     conversationRequest.current = null;
@@ -1152,8 +1150,11 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     (t) => t.conversationId !== conversationId,
   );
 
+  const needle = filter.trim().toLowerCase();
+  const filteredThreads = otherThreads.filter(row => row.title.toLowerCase().includes(needle));
+
   return (
-    <div className="ask-workspace">
+    <div className="ask-workspace" data-empty={empty}>
       <aside className="ask-rail" aria-label="问答会话">
         <button
           type="button"
@@ -1193,8 +1194,11 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               <span className="ask-history-note">公开</span>
             </summary>
 
+            <input type="search" className="history-search" aria-label="搜索公开对话" placeholder="搜索公开对话"
+              value={filter} onChange={e => setFilter(e.currentTarget.value)} />
             <ul className="ask-history-list">
-              {otherThreads.map((row) => (
+              {filteredThreads.length === 0 && <li>没有匹配的对话</li>}
+              {filteredThreads.map((row) => (
                 <li key={row.conversationId} className="ask-history-row">
                   <button
                     type="button"
@@ -1257,23 +1261,9 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
         <div className="chat-log" ref={reading}>
           {empty && (
             <div className="chat-empty">
-              <h2 className="chat-empty-title">{draft.question ? "确认问题和检索时间后发送" : "从一条线索开始"}</h2>
-              <p>可按日期核对报道，点击回答中的编号查看原文段落。</p>
-              <h3>示例问题</h3>
-              <div className="ask-examples" role="group" aria-label="示例问题">
-                {EXAMPLES.map((example) => (
-                  <button
-                    key={example.question}
-                    type="button"
-                    className="ask-example"
-                    title={example.shows}
-                    disabled={rangeEditor !== null}
-                    onClick={() => void ask(example.question, draft.window)}
-                  >
-                    {example.question}
-                  </button>
-                ))}
-              </div>
+              <RadarMark />
+              <h2 className="chat-empty-title">今天，想了解哪些 <em>AI 动态</em>？</h2>
+              <p>从站内原文查找答案，点击引用编号可核对原文段落。</p>
             </div>
           )}
 
@@ -1336,13 +1326,14 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             <article className="chat-turn is-pending">
               <header className="chat-ask">
                 <h2 className="chat-question">{pending.question}</h2>
-                {pending.window && (
-                  <span className="chat-time">检索时间 {windowLabel(pending.window)}</span>
-                )}
+                <span className="chat-time">检索时间 {pending.window ? windowLabel(pending.window) :
+                  stages.findLast(event => event.stage === "plan")?.time_range ?? "自动"}</span>
               </header>
+              <LiveProgress stages={stages} startedAt={pending.startedAt} drafting={Boolean(streamed)} />
               <div className="chat-reply">
                 <div className="ask-answer">
-                  <LiveProgress stages={stages} startedAt={pending.startedAt} drafting={Boolean(streamed)} />
+                  <div className="reply-head"><h3>{streamed ? "回答草稿" : "等待回答"}</h3></div>
+                  {!streamed && <div className="reply-skeleton" aria-hidden="true"><i /><i /><i /></div>}
                   {/* `.ask-draft`, deliberately *not* `.ask-body`: a partial
                       answer and a verified one must not look the same to
                       anything reading the DOM. Reusing the class made "the
@@ -1496,7 +1487,13 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               if (!rangeEditor) void ask(draft.question, draft.window);
             }}
           >
-            <input
+            <textarea
+              rows={empty ? 3 : 1}
+              onKeyDown={event => {
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (!loading && !rangeEditor) event.currentTarget.form?.requestSubmit();
+              }}
               ref={inputRef}
               className="ask-input"
               value={draft.question}
@@ -1505,7 +1502,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 setDraft((prior) => ({ ...prior, question }));
               }}
               placeholder={
-                conversationId
+                empty ? "输入问题，或选择下方的推荐提问…" : conversationId
                   ? "接着问这个话题…"
                   : "问一个关于 AI 动态的问题…"
               }
@@ -1525,12 +1522,22 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
                 停止
               </button>
             ) : (
-              <button key="submit" className="button ask-submit" type="submit" disabled={rangeEditor !== null}>
+              <button key="submit" className="button ask-submit" aria-label="提问" type="submit" disabled={rangeEditor !== null || draft.question.trim().length < 2}>
                 提问
               </button>
             )}
           </form>
+          {empty && <span className="ask-shortcuts">Enter 发送 · Shift + Enter 换行</span>}
         </div>
+        {empty && (
+          <div className="ask-examples" role="group" aria-label="示例问题">
+            <AskStarters key={windowLabel(draft.window)} range={draft.window} disabled={!!rangeEditor}
+              onPick={question => {
+                setDraft(prior => ({ ...prior, question }));
+                inputRef.current?.focus();
+              }} />
+          </div>
+        )}
       </div>
     </div>
   );

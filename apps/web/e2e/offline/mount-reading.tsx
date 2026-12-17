@@ -91,6 +91,7 @@ window.fetch = async (url, init) => {
   if (pathname === "/api/v1/selected") return Response.json(data.map(item => ({ item, selectedFor: date, reason: stories[items.indexOf(item)][4] })));
   if (pathname === "/api/v1/items/days") return Response.json(data.length ? [{ day: date, total: data.length }] : []);
   if (pathname === "/api/v1/items") return Response.json({ data, page: { hasMore: false } });
+  if (pathname === "/api/ask" && searchParams.has("starters")) return Response.json({ starters: [] });
   if (pathname === "/api/ask" && searchParams.has("threads")) return Response.json({ threads:
     [question, topic, "哪些检索评测加入了跨页表格？"].map((title, i) => ({ conversationId: i ? "old-" + i : thread, title, turns: 3, lastAskedAt: now })) });
   if (pathname === "/api/ask" && searchParams.has("conversation")) {

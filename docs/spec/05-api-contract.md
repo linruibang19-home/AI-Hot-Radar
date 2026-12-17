@@ -88,6 +88,17 @@ Change：
 
 ## 4. RAG API
 
+### 问答首页推荐与流式进度
+
+Web 的 `GET /api/ask?starters=1` 转发到 AI Service 的 `GET /rag/starters`。可同时提供
+`timeFrom`、`timeTo` 北京日期，包含首末日，默认最近七个自然日。返回 `starters` 数组，
+每项仅含 `question`、`category`、`source`、`publishedOn`。仅使用已发布且当前正文通过门禁、
+有活动向量段落的内容。推荐不创建问答。空数组和读取失败分别展示。
+
+`/rag/ask/stream` 在已有 SSE `stage` 事件中以 `started` 标记准备、检索、生成、数字核验和
+引用核验的开始。数字核验重试时携带 `attempt=2`，完成后返回 `status` 和 `ms`，未触发时只发 `skipped`。
+缓存复用、提前拒答和特殊分支只显示实际执行的阶段。`delta` 仅为草稿，只有 `answer` 可作正式结果。
+
 ### POST `/rag/queries`
 
 ```json

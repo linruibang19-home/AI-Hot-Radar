@@ -1,5 +1,6 @@
 import { historyRequest } from "@/lib/ask-history";
-import { readResponse } from "@/lib/public-read";
+import { starterResponse, type Starter } from "@/lib/ask-starters";
+import { readJson, readResponse } from "@/lib/public-read";
 import { NextResponse } from "next/server";
 
 import { beginAttempt } from "./attempt";
@@ -31,6 +32,20 @@ export async function GET(request: Request) {
   // Suggestions for one answer, when asked for. Failure is silent by design:
   // no chips is a fine outcome, an error is not.
   const url = new URL(request.url);
+
+  if (url.searchParams.has("starters")) {
+    const upstream = new URL("/rag/starters", AI_SERVICE_URL);
+    for (const key of ["timeFrom", "timeTo"]) {
+      const value = url.searchParams.get(key);
+      if (value !== null) upstream.searchParams.set(key, value);
+    }
+    return readResponse(readJson<{ starters: Starter[] }>(
+      upstream.toString(), starterResponse, false, request.signal,
+    ).then(({ starters }) => ({
+      starters: starters.map(({ question, source, category, publishedOn }) =>
+        ({ question, source, category, publishedOn })),
+    })));
+  }
 
   if (url.searchParams.get("conversation") || url.searchParams.get("threads")) {
     return readResponse(historyRequest(AI_SERVICE_URL, url.searchParams));

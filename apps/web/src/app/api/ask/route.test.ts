@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 /**
  * The ask relay, tested for the one thing that is invisible from either side.
@@ -164,4 +164,21 @@ describe("a quota refusal reaches the reader as one", () => {
     expect(response.status).toBe(502);
     expect(body.error).toContain("模型服务");
   });
+});
+
+it("only forwards starter dates and public fields without creating a question", async () => {
+  const row = { question: "更新有哪些？", category: "产品动态", source: "示例", publishedOn: "2026-12-15" };
+  const spy = upstream(200, { starters: [{ ...row, secret: "private" }] });
+  const response = await GET(new Request("http://web/api/ask?starters=1&timeFrom=2026-12-12&timeTo=2026-12-17&extra=discard"));
+  expect(spy).toHaveBeenCalledWith(expect.stringMatching(/\/rag\/starters\?timeFrom=2026-12-12&timeTo=2026-12-17$/),
+    expect.objectContaining({ cache: "no-store" }));
+  expect(await response.json()).toEqual({ starters: [row] });
+});
+
+it("keeps missing evidence separate from a malformed starter response", async () => {
+  const request = new Request("http://web/api/ask?starters=1");
+  upstream(200, { starters: [] });
+  expect(await (await GET(request)).json()).toEqual({ starters: [] });
+  upstream(200, { starters: [{ question: "no source" }] });
+  expect((await GET(request)).status).toBe(502);
 });

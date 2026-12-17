@@ -56,6 +56,7 @@ export function publicAnswer(row: Row) {
       ...fields(metrics, "total_ms refusal_cause evidence support_dropped fused retrieval_confidence prompt_version model_config_version"),
       channels: numbers(metrics.channels),
       stages_ms: numbers(metrics.stages_ms),
+      numeric_audit: record(metrics.numeric_audit) ? fields(metrics.numeric_audit, "status changed") : undefined,
       aliases: strings(metrics.aliases),
       degraded: strings(metrics.degraded),
       selection: record(metrics.selection) ? fields(metrics.selection, "distinct_sources source_capped") : undefined,

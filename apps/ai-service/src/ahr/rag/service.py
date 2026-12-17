@@ -1154,6 +1154,7 @@ async def answer_question(
     started = time.monotonic()
     report = on_stage or _noop_stage
     trace = RetrievalTrace()
+    await report("prepare", {"started": True})
     standby = StandbyPurpose.ANSWER if allow_paid_standby else None
 
     with (
@@ -1339,6 +1340,7 @@ async def answer_question(
                 await _extend_thread(cached, turns, conversation_id)
             return cached
 
+        await report("retrieve", {"started": True})
         if queries and brief_plan is not None and brief_plan.time_range is not None:
             result = await _answer_model_brief(
                 connection,
@@ -1556,11 +1558,13 @@ async def answer_question(
 
         metrics["stages_ms"]["generate"] = int((time.monotonic() - step) * 1000)
 
+        await report("generate", {"finished": True, "ms": metrics["stages_ms"]["generate"]})
         parsed = parse_model_output(raw)
         numeric_audit = {"triggered": False, "status": "skipped", "ms": 0}
         candidate_markdown = str(parsed.get("answer_markdown") or "")
         if selected_notice is None and needs_numeric_relation_audit(candidate_markdown):
             numeric_audit["triggered"] = True
+            await report("numeric_audit", {"started": True})
             audit_started = time.monotonic()
             try:
                 audit_prompt = build_numeric_audit_prompt(question, parsed, evidence)
@@ -1587,6 +1591,7 @@ async def answer_question(
                     # which is how 2026-09-23 refused a correct price answer).
                     failures = [first_failure or "unparseable"]
                     numeric_audit["failures"] = failures
+                    await report("numeric_audit", {"started": True, "attempt": 2})
                     with standby_for(standby):
                         repair_raw, repair_usage = await llm.summarize(
                             system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
@@ -1637,8 +1642,9 @@ async def answer_question(
                 }
             numeric_audit["ms"] = int((time.monotonic() - audit_started) * 1000)
             metrics["stages_ms"]["numeric_audit"] = numeric_audit["ms"]
-            await report("numeric_audit", numeric_audit)
+        await report("numeric_audit", numeric_audit)
         metrics["numeric_audit"] = numeric_audit
+        await report("support", {"started": True})
 
         text, citations, dangling, limitations = bind_citations(
             str(parsed.get("answer_markdown") or ""),
@@ -2063,6 +2069,7 @@ async def _answer_model_brief(
             capability_window = bound_to_cutoff(capability_window, corpus_cutoff)
         started = time.monotonic()
         names = list(dict.fromkeys(name for item in releases for name in item.names))
+        await report("capability_search", {"started": True})
         by_model = named_capability_search(connection, models=names, window=capability_window)
         ids = list(dict.fromkeys(chunk for matches in by_model.values() for chunk in matches))
         candidates = load_evidence(connection, ids, limit=len(ids))
@@ -2092,6 +2099,7 @@ async def _answer_model_brief(
         }
         trace.record_final([item for item in candidates if item.chunk_id not in trace.candidates])
         if extraction.capabilities:
+            await report("generate", {"started": True})
             started = time.monotonic()
             try:
                 with standby_for(standby):
@@ -2133,6 +2141,8 @@ async def _answer_model_brief(
         prompt_version=COMPOSITE_BRIEF_VERSION,
     )
 
+    await report("generate", {"finished": True, "ms": generation_ms})
+    await report("support", {"started": True})
     markdown, claims, limitations = render_brief(releases, capability_raw, evidence, publishers)
     text, citations, _, limitations = bind_citations(
         markdown, claims, evidence.passages, limitations

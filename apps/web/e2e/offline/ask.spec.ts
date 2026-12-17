@@ -58,6 +58,8 @@ type RecordedAsk = {
 declare global {
   interface Window {
     asks: RecordedAsk[];
+    starterRequests: string[];
+    starterStatus: number;
     savedThreads: { conversationId: string; title: string; turns: number; lastAskedAt: string }[];
     savedTurns: Record<string, object[]>;
     resolveSuggestions: (suggestions: string[]) => void;
@@ -84,10 +86,26 @@ test.beforeEach(async ({ context, page }) => {
   await page.addStyleTag({ path: resolve(__dirname, "../../src/app/reading.css") });
   await page.evaluate(() => {
     window.asks = [];
+    window.starterRequests = [];
+    window.starterStatus = 200;
     window.savedThreads = [];
     window.savedTurns = {};
     window.fetch = async (input, init) => {
       const url = new URL(String(input), location.origin);
+      if (url.searchParams.has("starters")) {
+        window.starterRequests.push(url.search);
+        if (window.starterStatus !== 200) return Response.json({}, { status: window.starterStatus });
+        const starters = [
+          ["「文档与对话搜索升级」有哪些值得关注的变化？", "产品动态", "产品更新日志"],
+          ["「Java SDK 发布新版」对开发者有哪些影响？", "接口更新", "开发者公告"],
+          ["「长文档理解评测」主要发现和局限是什么？", "研究前沿", "研究团队博客"],
+          ["「文件上传延迟」影响范围和应对措施是什么？", "安全观察", "服务状态页"],
+          ["「离线语音转写工具」有哪些关键更新？", "开源进展", "开源社区"],
+        ].map(([question, category, source], index) => ({
+          question, category, source, publishedOn: "2026-12-" + (17 - index),
+        }));
+        return Response.json({ starters: url.searchParams.has("timeFrom") ? [] : starters });
+      }
       if (url.searchParams.has("threads")) return Response.json({ threads: window.savedThreads });
       const thread = url.searchParams.get("conversation");
       if (thread) return Response.json({ turns: window.savedTurns[thread] ?? [] });
@@ -453,9 +471,10 @@ test("cancels an old request without letting it modify the new conversation", as
   await page.getByRole("button", { name: "新建对话" }).click();
   expect(await page.evaluate(() => window.asks[0].signal?.aborted)).toBe(true);
   await expect(input).toHaveValue("");
-  await expect(submit).toBeEnabled();
+  await expect(submit).toBeDisabled();
 
   await input.fill("新对话的问题");
+  await expect(submit).toBeEnabled();
   await submit.click();
   await page.evaluate((data) => {
     const { stream } = window.asks[0];
@@ -761,5 +780,141 @@ for (const { name, from, to, calendar } of timeCases) {
     expect(await page.evaluate(() => window.asks[1].body)).toMatchObject({
       question: "有哪些近期更新？", timeFrom: calendar.to, timeTo: calendar.to,
     });
+  });
+}
+
+for (const width of [1440, 1920]) {
+  test(`P5-B 原文推荐、流式草稿、数字核验、引用与追问 ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 1080 });
+    const shot = async (step: string) => {
+      const file = width + "-" + step + ".png";
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await page.screenshot({ path: process.env.READING_OUTPUT ? resolve(process.env.READING_OUTPUT, file) : info.outputPath(file), animations: "disabled" });
+    };
+    const input = page.getByRole("textbox", { name: "问题" });
+    const picks = page.locator(".ask-example");
+    await expect(picks).toHaveCount(4);
+    await expect(picks.last()).toBeInViewport({ ratio: 1 });
+    await shot("home");
+    await page.getByRole("button", { name: "换一批" }).click();
+    await expect(picks.first()).toContainText("离线语音转写");
+    await picks.nth(1).click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(/文档与对话搜索/);
+    expect(await page.evaluate(() => window.asks.length)).toBe(0);
+    const question = await input.inputValue();
+    await input.press("Enter");
+    const send = (data: number[]) => page.evaluate(bytes => window.asks[0].stream.enqueue(Uint8Array.from(bytes)), data);
+    const stage = (name: string, fields: object = { started: true }) => send(frame("stage", { stage: name, ...fields }));
+    const current = page.locator(".ask-steps [aria-current]");
+    await stage("prepare");
+    await expect(current).toHaveText("理解问题");
+    await stage("retrieve");
+    await stage("plan", { time_range: "2026-12-11 至 2026-12-17", ms: 12 });
+    await expect(current).toHaveText("检索原文");
+    await stage("select", { evidence: 10, ms: 30 });
+    await stage("generate");
+    const opening = "这次更新涉及**文档定位**和**对话搜索**，同时修复了文件上传延迟。";
+    const parts = [
+      ["文档支持按章节定位原文", "产品更新日志", "阅读长文档时，点击页码就能跳回原文。超过 20 页的文档，侧栏还会列出章节目录。"],
+      ["搜索历史对话可以限定日期", "产品帮助中心", "输入关键词后，可将搜索范围缩小到最近 7 天，也可以手动指定开始和结束日期。"],
+      ["文件上传延迟已恢复", "服务状态页", "12 月 15 日的服务记录显示，文件上传出现短时延迟。服务于当天 16:40 恢复。"],
+    ];
+    const markdown = opening + parts.map(([title,, excerpt], i) =>
+      "\n\n### " + title + "\n" + excerpt + " [" + (i+1) + "]").join("");
+    await send(frame("delta", { text: opening }));
+    await expect(page.locator(".ask-draft")).toContainText("文档定位");
+    await send(frame("delta", { text: markdown.slice(opening.length) }));
+    await stage("generate", { finished: true, ms: 5520 });
+    await stage("numeric_audit");
+    await expect(current).toHaveText("数字核验");
+    await expect(page.locator(".numeric-notice")).toBeVisible();
+    await expect(page.locator(".ask-body")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "停止" })).toBeInViewport();
+    await expect(page.getByRole("timer")).toHaveText(/已用 [1-9]\d* 秒/);
+    await shot("audit");
+    await stage("numeric_audit", { status: "passed", ms: 3100 });
+    await stage("support");
+    await expect(current).toHaveText("引用核验");
+    await expect(page.locator(".numeric-notice")).toHaveCount(0);
+    await stage("support", { ms: 1430 });
+    await send(answer(question, "new-docs", {
+      answerMarkdown: markdown, limitations: ["原文未说明移动端的上线时间。"],
+      plan: { time_range: { calendar: { from: "2026-12-11", to: "2026-12-17", text: "2026-12-11 至 2026-12-17", wholeDays: true } } },
+      citations: parts.map(([title, sourceName, excerpt], i) => ({
+        number: i+1, title, sourceName, sourceTier: "primary", itemId: "doc-" + i,
+        publishedAt: "2026-12-" + (17-i) + "T06:00:00Z", claim: title, excerpt,
+        supportScore: 0.93, url: "https://example.com/docs/" + i,
+      })),
+      metrics: { total_ms: 13100, numeric_audit: { status: "passed" }, evidence: 10,
+        stages_ms: { plan: 820, dense: 510, sparse: 326, rerank: 1254, select: 210, generate: 5520, numeric_audit: 3100, support: 1430 } },
+    }));
+    await expect(page.locator(".ask-body")).toBeVisible();
+    await page.evaluate(() => window.resolveSuggestions(["哪些文档会自动显示目录？", "如何指定日期搜索对话？"]));
+    await expect(page.locator(".ask-followups")).toBeVisible();
+    await expect(page.locator(".ask-finished")).toContainText("3.1 秒");
+    await expect(page.locator(".source-index")).toBeInViewport();
+    await expect(page.locator(".ask-draft")).toHaveCount(0);
+    await expect(input).toBeInViewport();
+    await shot("answer");
+    await page.locator(".cite-ref").nth(1).click();
+    const panel = page.getByRole("dialog", { name: parts[1][0] });
+    await expect(panel.locator("blockquote")).toHaveText(parts[1][2]);
+    await shot("source");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".cite-ref").nth(1)).toBeFocused();
+    await page.getByRole("button", { name: "哪些文档会自动显示目录？" }).click();
+    expect(await page.evaluate(() => window.asks[1].body.conversationId)).toBe("new-docs");
+    await page.getByRole("button", { name: "停止" }).click();
+    await page.getByRole("button", { name: "重试", exact: true }).click();
+    expect(await page.evaluate(() => window.asks[2].body)).toEqual(await page.evaluate(() => window.asks[1].body));
+    await page.evaluate(bytes => window.asks[2].stream.enqueue(Uint8Array.from(bytes)), answer("哪些文档会自动显示目录？", "new-docs", {
+      metrics: { cache: { outcome: "exact", replayOf: "prior" }, stages_ms: { numeric_audit: 5000 } },
+    }));
+    await expect(page.locator(".ask-finished")).toContainText("本轮未重新生成");
+    await expect(page.locator(".ask-steps")).toHaveCount(0);
+  });
+}
+
+test("自选日期刷新推荐，空集与读取失败分开，重试不丢草稿", async ({ page }) => {
+  const input = page.getByRole("textbox", { name: "问题" });
+  await input.fill("新草稿");
+  await page.evaluate(() => { window.starterStatus = 503; });
+  await page.getByRole("button", { name: /^检索时间/ }).click();
+  await page.getByLabel("开始日期").fill("2025-12-03");
+  await page.getByLabel("结束日期").fill("2025-12-07");
+  await page.getByRole("button", { name: "应用日期" }).click();
+  await expect(page.locator(".ask-examples")).toContainText("暂时无法读取推荐");
+  await page.evaluate(() => { window.starterStatus = 200; });
+  await page.getByRole("button", { name: "重新读取" }).click();
+  await expect(page.locator(".ask-examples")).toContainText("暂无可推荐");
+  expect(await page.evaluate(() => window.starterRequests.at(-1))).toContain("timeFrom=2025-12-03&timeTo=2025-12-07");
+  await expect(input).toHaveValue("新草稿");
+  await expect(page.locator(".ask-example")).toHaveCount(0);
+});
+
+for (const audit of ["skipped", "invalid_fail_closed"]) {
+  test("数字核验状态与证据不足分开显示 " + audit, async ({ page }) => {
+    const question = "这次更新的价格是多少？";
+    const input = page.getByRole("textbox", { name: "问题" });
+    await input.fill(question);
+    await input.press("Enter");
+    const send = (data: number[]) => page.evaluate(bytes => window.asks[0].stream.enqueue(Uint8Array.from(bytes)), data);
+    const failed = audit !== "skipped";
+    if (failed) {
+      await send(frame("stage", { stage: "numeric_audit", started: true, attempt: 2 }));
+      await expect(page.locator(".numeric-notice")).toContainText("第二次检查");
+    }
+    await send(frame("stage", { stage: "numeric_audit", status: audit }));
+    await send(frame("stage", { stage: "support", started: true }));
+    const note = failed ? "未通过" : "未触发";
+    await expect(page.locator(".ask-steps [data-audit]")).toContainText(note);
+    await send(answer(question, "audit-result", {
+      refused: failed, answerMarkdown: failed ? "" : "公告未披露报价。",
+      metrics: { numeric_audit: { status: audit }, stages_ms: { generate: 542, support: 23 } },
+    }));
+    await expect(page.locator(".ask-finished [data-audit]")).toContainText(note);
+    await expect(page.locator(".ask-finished [data-audit]")).toHaveAttribute("data-past", "false");
+    if (failed) await expect(page.locator(".ask-body")).toHaveCount(0);
   });
 }
