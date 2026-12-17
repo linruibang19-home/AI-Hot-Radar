@@ -103,6 +103,7 @@ async def _replay(
     second_claim: str | None = None,
     events: list[str] | None = None,
     unavailable: int | None = None,
+    audit_replies: tuple[str, ...] = (),
 ) -> service.Answer:
     # Python's weak paragraph is in the same official release. Keep the same
     # hit in both arms and only expose the supporting sibling in the positive arm.
@@ -197,6 +198,8 @@ async def _replay(
             audit_calls += 1
             if unavailable == audit_calls:
                 raise service.LlmUnavailableError("fixture")
+            if audit_replies:
+                return audit_replies[audit_calls - 1], TokenUsage()
             return '{"verdict":"ok"}', TokenUsage(prompt_tokens=30, completion_tokens=4)
         sentences = [claim, second_claim] if second_claim else [claim]
         raw = {
@@ -210,7 +213,11 @@ async def _replay(
         )
 
     async def score(query: str, documents: list[str], *, top_n: int):
-        assert claim in query or (second_claim and second_claim in query)
+        assert (
+            claim in query
+            or (second_claim and second_claim in query)
+            or (audit_replies and pair.claim in query)
+        )
         ranked = [
             (index, 0.92 if pair.direct.text in text else weak_score)
             for index, text in enumerate(documents)
@@ -440,3 +447,42 @@ async def test_unavailable_audit_keeps_elapsed_but_never_invents_usage(
     usage = failed.metrics["stage_tokens"]
     assert ("numeric_first" in usage) is (attempt == 2)
     assert "numeric_repair" not in usage
+
+
+@pytest.mark.parametrize("repaired", [False, True])
+async def test_numeric_edit_rebinds_to_actual_sentence(
+    monkeypatch: pytest.MonkeyPatch, repaired: bool
+) -> None:
+    edited = '{"verdict":"edit","edits":[{"old":"$0.22","new":"$0.20"}]}'
+    missing = edited.replace("0.20", "0.25")
+    answer = await _replay(
+        monkeypatch,
+        PRICING,
+        has_direct=True,
+        draft_asserts=True,
+        draft_claim=PRICING.claim.replace("0.20", "0.22"),
+        audit_replies=(missing, edited) if repaired else (edited,),
+    )
+    assert not answer.refused
+    assert answer.answer_markdown == PRICING.claim + " [1]。"
+    assert answer.citations[0].claim_text == PRICING.claim + "。"
+    assert answer.citations[0].excerpt == PRICING.direct.text
+    audit = answer.metrics["numeric_audit"]
+    assert audit["verdict"] == "edited" and audit["changed"]
+    assert audit["attempts"] == 1 + int(repaired)
+
+
+async def test_unsupported_edits_never_publish_after_repair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unsupported = '{"verdict":"edit","edits":[{"old":"$0.22","new":"$0.25"}]}'
+    answer = await _replay(
+        monkeypatch,
+        PRICING,
+        has_direct=True,
+        draft_asserts=True,
+        draft_claim=PRICING.claim.replace("0.20", "0.22"),
+        audit_replies=(unsupported, unsupported),
+    )
+    assert answer.refused and not answer.citations and not answer.answer_markdown
+    assert answer.metrics["numeric_audit"]["status"] == "invalid_fail_closed"

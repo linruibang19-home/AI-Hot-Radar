@@ -42,6 +42,7 @@ from ahr.rag.answer import (
     Answer,
     Citation,
     Evidence,
+    apply_numeric_edits,
     bind_citations,
     build_numeric_audit_prompt,
     build_user_prompt,
@@ -53,6 +54,7 @@ from ahr.rag.answer import (
     needs_numeric_relation_audit,
     parse_model_output,
     parse_numeric_audit_output,
+    public_evidence_text,
     summarise_considered,
 )
 from ahr.rag.cache import (
@@ -933,7 +935,7 @@ def _replay(payload: dict[str, Any], *, outcome: str, similarity: float | None) 
             number=int(row.get("number", index + 1)),
             chunk_id=str(row.get("chunkId", "")),
             content_item_id=str(row.get("itemId", "")),
-            claim_text=str(row.get("claim") or ""),
+            claim_text=public_evidence_text(str(row.get("claim") or "")),
             title=str(row.get("title") or ""),
             source_name=str(row.get("sourceName") or ""),
             canonical_url=str(row.get("url") or ""),
@@ -950,9 +952,9 @@ def _replay(payload: dict[str, Any], *, outcome: str, similarity: float | None) 
 
     answer = Answer(
         question=str(payload.get("question", "")),
-        answer_markdown=str(payload.get("answerMarkdown", "")),
+        answer_markdown=public_evidence_text(str(payload.get("answerMarkdown", ""))),
         citations=citations,
-        limitations=[str(x) for x in payload.get("limitations") or []],
+        limitations=[public_evidence_text(str(x)) for x in payload.get("limitations") or []],
         refused=False,
         # Rehydrated, not dropped: without it the page loses the query type and
         # the resolved time window, which are exactly what shows a reader that
@@ -1145,7 +1147,7 @@ def _mark_generation_failure(
 
 
 def _audit_candidate(
-    reply: dict[str, Any] | None, draft: dict[str, Any]
+    reply: dict[str, Any] | None, draft: dict[str, Any], evidence: list[Evidence] | None = None
 ) -> tuple[dict[str, Any] | None, str]:
     """What an audit reply proposes to publish, and whether it was a verdict or a rewrite.
 
@@ -1155,6 +1157,8 @@ def _audit_candidate(
     """
     if reply is not None and reply.get("verdict") == "ok":
         return draft, "ok"
+    if reply is not None and reply.get("verdict") == "edit":
+        return apply_numeric_edits(draft, reply["edits"], evidence or []), "edited"
     return reply, "rewritten"
 
 
@@ -1676,7 +1680,9 @@ async def answer_question(
                 numeric_audit["attempts"] = 1
                 usage.merge(audited_usage)
 
-                audited, verdict = _audit_candidate(parse_numeric_audit_output(audited_raw), parsed)
+                audited, verdict = _audit_candidate(
+                    parse_numeric_audit_output(audited_raw), parsed, evidence
+                )
                 first_failure = _numeric_audit_rejection(audited)
                 if audited is not None and first_failure is None:
                     numeric_audit["status"] = "passed"
@@ -1706,7 +1712,7 @@ async def answer_question(
                     usage.merge(repair_usage)
 
                     repaired, verdict = _audit_candidate(
-                        parse_numeric_audit_output(repair_raw), parsed
+                        parse_numeric_audit_output(repair_raw), parsed, evidence
                     )
                     second_failure = _numeric_audit_rejection(repaired)
                     if repaired is not None and second_failure is None:
@@ -2365,13 +2371,14 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "queryId": row[0],
         "question": row[1],
-        "answerMarkdown": row[2] or "",
+        # Legacy refusals can still carry an unverified draft in storage.
+        "answerMarkdown": "" if refused else public_evidence_text(row[2] or ""),
         "refused": refused,
         "refusalReason": refusal,
         # V015. Before that column existed this was hard-coded to `[]`, so a
         # permalink showed the answer with its qualifications stripped off —
         # a more confident version of what was actually said.
-        "limitations": row[7] or [],
+        "limitations": [public_evidence_text(note) for note in (row[7] or [])],
         "plan": plan,
         "metrics": metrics,
         "kind": "clarification" if metrics.get("route") == "clarification" else "rag",
@@ -2381,7 +2388,12 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         # to let the reader keep asking from there.
         "conversationId": row[8],
         "rewrittenQuestion": issued if issued and issued != row[1] else None,
-        "citations": row[9] or [],
+        "citations": [
+            {**item, "claim": public_evidence_text(item["claim"])}
+            if isinstance(item.get("claim"), str)
+            else item
+            for item in row[9] or []
+        ],
         # Not persisted: `considered` is a retrieval-time view, and storing
         # it would duplicate rows that already exist as content_item.
         "considered": [],

@@ -53,15 +53,21 @@ def _sparse_queries() -> list[str]:
 def test_the_match_is_materialised_before_any_join() -> None:
     sql = _sparse_queries()[-1]
     assert "matched AS MATERIALIZED" in sql
-    match_at = sql.index("search_vector @@ to_tsquery('simple', %s)")
-    assert match_at < sql.index("JOIN content_revision")
+    match_at = sql.index("search_vector @@ term.query")
+    assert "WITH ORDINALITY" in sql
+    assert "sum(term.idf ORDER BY term.ord)" in sql
+    assert match_at < sql.index("eligible AS MATERIALIZED") < sql.index("JOIN content_revision")
+    assert "ci.current_revision_id = ch.content_revision_id" in sql
+    assert "cr.content_item_id = ch.item_id" in sql
+    assert sql.index("cr.content_item_id = ch.item_id") < sql.index("LIMIT %s")
+    assert "ORDER BY ch.rank DESC, ch.id" in sql
 
 
 def test_the_joins_read_from_the_materialised_match() -> None:
     """Joining `content_chunk` again would hand the planner the old choice back."""
     sql = _sparse_queries()[-1]
     assert "FROM matched ch" in sql
-    assert "JOIN content_chunk" not in sql
+    assert "JOIN content_chunk" not in sql.split("FROM matched ch", 1)[1]
 
 
 def test_sparse_search_counts_active_chunks_once() -> None:

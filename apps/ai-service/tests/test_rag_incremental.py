@@ -46,6 +46,9 @@ def _stream(chunks: list[str], evidence: list[Evidence] | None = None) -> str:
 # --- agreement with the stored answer --------------------------------------
 
 ANSWERS = [
+    "E1 将该对照具体称为测试[E3]。E3 将这组延迟标为实测[E1]。E2 所述外部测试[E2]。",
+    "先引用[E2]。E4 也称数据来自测试[E1]。据E2介绍可查证[E3]。",
+    "英特尔 Xeon E3-1230 [E1]。E5 将于明日发布[E2]。XE3 所述条目[E3]。",
     "使用 MXFP4 量化的是 **Kimi K3**[E1]。",
     "第一段结论[E2]。\n\n- 细节一[E1]\n- 细节二[E3]",
     "多个引用连在一起[E1][E2][E3]，然后继续。",

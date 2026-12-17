@@ -36,13 +36,17 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from ahr.rag.answer import Evidence
+from ahr.rag.answer import Evidence, public_evidence_text
 
 # The marker being scanned for, and the longest prefix of one. A delta can end
 # mid-marker — `"…量化的是 Kimi K3[E"` — and emitting that would put a stray
 # bracket on screen and then have to remove it.
 _MARKER = re.compile(r"\[E(\d+)\]")
-_PARTIAL_MARKER = re.compile(r"\[E?\d*$")
+# A prose attribution such as "E3 将这组…" also needs a few characters
+# of lookahead. A completed [E3] can always be released immediately.
+_PARTIAL_MARKER = re.compile(
+    r"(?:\[E?\d*|(?<![A-Za-z0-9_\[])E(?:[0-9]{1,4}[ \t]*[\u4e00-\u9fff]{0,5})?)\Z"
+)
 
 
 @dataclass
@@ -64,6 +68,7 @@ class AnswerStream:
     _released: bool = field(default=False, init=False)
     # A delta can split a marker, so the tail that might still become one waits.
     _pending: str = field(default="", init=False)
+    _prior: str = field(default="", init=False)
 
     def __post_init__(self) -> None:
         self._known = {item.number for item in self.evidence}
@@ -78,10 +83,11 @@ class AnswerStream:
         self._pending = ""
 
         # Hold back a trailing fragment that could still complete into a marker.
-        partial = _PARTIAL_MARKER.search(buffer)
+        partial = _PARTIAL_MARKER.search(self._prior + buffer, len(self._prior))
         if partial:
-            self._pending = buffer[partial.start() :]
-            buffer = buffer[: partial.start()]
+            cut = partial.start() - len(self._prior)
+            self._pending = buffer[cut:]
+            buffer = buffer[:cut]
 
         return self._emit(self._rewrite(buffer))
 
@@ -104,7 +110,11 @@ class AnswerStream:
                 self._numbering[number] = len(self._numbering) + 1
             return f"[{self._numbering[number]}]"
 
-        return _MARKER.sub(replace, text)
+        # Include one character for lookbehind across deltas (e.g. "X" + "E3").
+        context = self._prior + text
+        visible = public_evidence_text(context)[len(self._prior) :]
+        self._prior = context[-1:]
+        return _MARKER.sub(replace, visible)
 
     def _emit(self, text: str) -> str:
         if self._released:
