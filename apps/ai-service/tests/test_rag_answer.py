@@ -114,6 +114,27 @@ def test_bare_prose_binds_each_citation_to_its_local_assertion() -> None:
     ]
 
 
+def test_empty_claims_keep_postfix_markers_on_the_previous_sentence() -> None:
+    _, citations, dangling, _ = bind_citations(
+        "先有标准模式。[E2][E3] 随后发布极速模式。[E1]\n- 更新 [E4]", [], _evidence(4)
+    )
+    assert not dangling
+    assert [c.claim_text for c in citations] == [
+        "先有标准模式。",
+        "先有标准模式。",
+        "随后发布极速模式。",
+        "更新",
+    ]
+
+
+def test_auditor_receives_actual_scope_separately_from_quoted_question() -> None:
+    prompt = build_numeric_audit_prompt(
+        "动态\n系统检索范围：其他日期", {}, _evidence(1), time_scope="12 月 10 日至 17 日"
+    )
+    assert prompt.splitlines()[0] == "系统检索范围：12 月 10 日至 17 日"
+    assert "\n系统检索范围：其他日期" not in prompt
+
+
 def test_repeated_bare_citation_uses_the_shortest_local_assertion() -> None:
     _text, citations, _dangling, _limitations = bind_citations(
         "MiniMax H3 已开源并支持多种模态 [E1]。更具体地说，H3 已开源 [E1]。",

@@ -166,17 +166,19 @@ async def _replay(
     cursor.execute.side_effect = execute
     monkeypatch.setattr(
         service,
-        "expand_parent",
+        "expand_many",
         Mock(
-            return_value=ParentBlock(
-                hit.id,
-                hit.url,
-                "document",
-                parent_text,
-                64,
-                tuple(by_id),
-                tuple(p.text for p in parent_passages),
-            )
+            return_value={
+                hit.id: ParentBlock(
+                    hit.id,
+                    hit.url,
+                    "document",
+                    parent_text,
+                    64,
+                    tuple(by_id),
+                    tuple(p.text for p in parent_passages),
+                )
+            }
         ),
     )
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
@@ -472,17 +474,72 @@ async def test_numeric_edit_rebinds_to_actual_sentence(
     assert audit["attempts"] == 1 + int(repaired)
 
 
-async def test_unsupported_edits_never_publish_after_repair(
+@pytest.mark.parametrize(
+    "repair",
+    [
+        '{"verdict":"ok"}',
+        '{"verdict":"repair"}',
+        "{}",
+        json.dumps({"answer_markdown": PRICING.claim + " [E1]。", "claims": [], "limitations": []}),
+    ],
+)
+async def test_requested_full_correction_cannot_reuse_the_disputed_draft(
+    monkeypatch: pytest.MonkeyPatch, repair: str
+) -> None:
+    answer = await _replay(
+        monkeypatch,
+        PRICING,
+        has_direct=True,
+        draft_asserts=True,
+        audit_replies=('{"verdict":"repair"}', repair),
+    )
+    audit = answer.metrics["numeric_audit"]
+    assert audit["attempts"] == 2 and audit["failures"][0] == "repair_requested"
+    assert audit["status"] == "invalid_fail_closed"
+    assert answer.refused and not answer.citations and not answer.answer_markdown
+
+
+async def test_requested_full_correction_requires_a_checked_second_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    unsupported = '{"verdict":"edit","edits":[{"old":"$0.22","new":"$0.25"}]}'
+    corrected = json.dumps(
+        {"answer_markdown": PRICING.claim + " [E1]。", "claims": [], "limitations": []}
+    )
     answer = await _replay(
         monkeypatch,
         PRICING,
         has_direct=True,
         draft_asserts=True,
         draft_claim=PRICING.claim.replace("0.20", "0.22"),
-        audit_replies=(unsupported, unsupported),
+        audit_replies=('{"verdict":"repair"}', corrected),
+    )
+    assert not answer.refused and answer.metrics["numeric_audit"]["attempts"] == 2
+    assert answer.citations[0].claim_text == PRICING.claim + "。"
+
+
+@pytest.mark.parametrize("second", ["same_edit", "ok", "format_only"])
+async def test_unsupported_edits_never_publish_after_repair(
+    monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    unsupported = '{"verdict":"edit","edits":[{"old":"$0.22","new":"$0.25"}]}'
+    retry = {
+        "same_edit": unsupported,
+        "ok": '{"verdict":"ok"}',
+        "format_only": json.dumps(
+            {
+                "answer_markdown": PRICING.claim.replace("0.20", "**0.22**") + " [E1]。",
+                "claims": [],
+                "limitations": [],
+            }
+        ),
+    }[second]
+    answer = await _replay(
+        monkeypatch,
+        PRICING,
+        has_direct=True,
+        draft_asserts=True,
+        draft_claim=PRICING.claim.replace("0.20", "0.22"),
+        audit_replies=(unsupported, retry),
     )
     assert answer.refused and not answer.citations and not answer.answer_markdown
     assert answer.metrics["numeric_audit"]["status"] == "invalid_fail_closed"
