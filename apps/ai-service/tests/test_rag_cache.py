@@ -12,6 +12,10 @@ different corpus is never used.
 from __future__ import annotations
 
 import inspect
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 from ahr.rag import cache, service
 
@@ -71,12 +75,59 @@ def test_the_embedding_cache_survives_a_pipeline_bump() -> None:
 
 
 def test_the_fingerprint_tracks_embedded_chunks_not_items() -> None:
-    """An item that exists but was never chunked cannot be retrieved, so it
-    cannot change an answer — invalidating on it would throw entries away for
-    nothing."""
-    source = inspect.getsource(cache.corpus_fingerprint)
-    assert "content_chunk" in source
-    assert "embedding IS NOT NULL" in source
+    """Run the production SQL against tiny in-memory rows, including retired chunks.
+
+    Dates use sortable ISO literals. PostgreSQL GREATEST skips individual NULLs.
+    The old expression is the oracle, including the no-publication fallback.
+    """
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.create_function(
+            "greatest", 2, lambda *xs: max((x for x in xs if x is not None), default=None)
+        )
+        db.execute("CREATE TABLE content_chunk (is_active INTEGER, embedding TEXT)")
+        db.execute("CREATE TABLE content_item (published_at TEXT, observed_at TEXT)")
+        connection = MagicMock()
+        connection.cursor.side_effect = lambda: closing(db.cursor())
+
+        def compare() -> None:
+            row = db.execute(
+                """SELECT (SELECT count(*) FROM content_chunk
+                            WHERE is_active AND embedding IS NOT NULL),
+                          (SELECT max(COALESCE(published_at, observed_at)) FROM content_item)"""
+            ).fetchone()
+            expected = cache._digest("exact", str(row[0]), str(row[1]))
+            assert cache.corpus_fingerprint(connection, freshness_required=True) == expected
+
+        compare()
+        db.execute("INSERT INTO content_item VALUES ('2026-01-01', '2026-02-01')")
+        db.executemany(
+            "INSERT INTO content_chunk VALUES (?, ?)",
+            [(1, "a"), (1, None), (0, "b"), (0, None), (1, "c")],
+        )
+        compare()
+        db.execute("INSERT INTO content_item VALUES (NULL, '2026-01-02')")
+        compare()
+        db.execute("UPDATE content_chunk SET embedding = 'new' WHERE embedding IS NULL")
+        db.execute("DELETE FROM content_item WHERE published_at IS NOT NULL")
+        compare()
+
+
+def test_daily_keys_do_not_read_chunks_or_change_the_date_boundary() -> None:
+    connection = MagicMock()
+    cursor = connection.cursor.return_value.__enter__.return_value
+    for newest, day in (
+        (None, "empty"),
+        (datetime(2026, 1, 1, 15, 59, tzinfo=UTC), "2026-01-01"),
+        (datetime(2026, 1, 1, 16, tzinfo=UTC), "2026-01-02"),
+    ):
+        cursor.fetchone.return_value = (newest,)
+        assert cache.corpus_fingerprint(connection, freshness_required=False) == cache._digest(
+            "daily", day
+        )
+    assert cursor.execute.call_count == 3
+    for call in cursor.execute.call_args_list:
+        assert "content_chunk" not in call.args[0]
+        assert "published_at IS NULL" in call.args[0]
 
 
 # --- canonicalisation stays conservative ------------------------------------

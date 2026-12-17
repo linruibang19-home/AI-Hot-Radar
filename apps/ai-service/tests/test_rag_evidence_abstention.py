@@ -102,6 +102,7 @@ async def _replay(
     draft_claim: str | None = None,
     second_claim: str | None = None,
     events: list[str] | None = None,
+    unavailable: int | None = None,
 ) -> service.Answer:
     # Python's weak paragraph is in the same official release. Keep the same
     # hit in both arms and only expose the supporting sibling in the positive arm.
@@ -184,13 +185,19 @@ async def _replay(
             state = "start" if detail.get("started") else detail.get("status", "end")
             events.append(f"{name}:{state}")
 
+    audit_calls = 0
+
     async def summarize(*, user_prompt: str, **_kwargs) -> tuple[str, TokenUsage]:
+        nonlocal audit_calls
         assert json.dumps(hit.text, ensure_ascii=False)[1:-1] in user_prompt
         assert (json.dumps(pair.direct.text, ensure_ascii=False)[1:-1] in user_prompt) is has_direct
         if "候选答案 JSON：" in user_prompt:
             if events is not None:
                 events.append("provider:audit")
-            return '{"verdict":"ok"}', TokenUsage()
+            audit_calls += 1
+            if unavailable == audit_calls:
+                raise service.LlmUnavailableError("fixture")
+            return '{"verdict":"ok"}', TokenUsage(prompt_tokens=30, completion_tokens=4)
         sentences = [claim, second_claim] if second_claim else [claim]
         raw = {
             "answer_markdown": "\n".join(f"{line} [E1]。" for line in sentences)
@@ -198,7 +205,9 @@ async def _replay(
             else "",
             "claims": [{"text": claim, "evidence_ids": ["E1"]}] if draft_asserts else [],
         }
-        return json.dumps(raw, ensure_ascii=False), TokenUsage()
+        return json.dumps(raw, ensure_ascii=False), TokenUsage(
+            prompt_tokens=200, completion_tokens=40, cached_tokens=50
+        )
 
     async def score(query: str, documents: list[str], *, top_n: int):
         assert claim in query or (second_claim and second_claim in query)
@@ -354,7 +363,18 @@ async def test_high_relevance_cannot_validate_the_wrong_price_denominator(
 
 async def test_real_numeric_progress_precedes_model_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    await _replay(monkeypatch, PRICING, has_direct=True, draft_asserts=True, events=events)
+    passed = await _replay(monkeypatch, PRICING, has_direct=True, draft_asserts=True, events=events)
+    timings = passed.metrics["timing_ms"]
+    assert 0 <= timings["before_retrieval"] <= passed.metrics["total_ms"]
+    assert 0 <= timings["numeric_first"] <= passed.metrics["stages_ms"]["numeric_audit"]
+    assert "numeric_repair" not in timings
+    assert passed.metrics["stage_tokens"] == {
+        "generate": {"prompt": 200, "completion": 40, "cached": 50},
+        "numeric_first": {"prompt": 30, "completion": 4, "cached": 0},
+    }
+    assert passed.metrics["prompt_tokens"] == 230
+    assert passed.metrics["completion_tokens"] == 44
+    assert not timings.keys() & passed.metrics["stages_ms"].keys()
     expected = [
         "prepare:start",
         "retrieve:start",
@@ -368,16 +388,28 @@ async def test_real_numeric_progress_precedes_model_wait(monkeypatch: pytest.Mon
     ]
     assert [e for e in events if e in expected] == expected
     events.clear()
-    await _replay(monkeypatch, PYTHON, has_direct=True, draft_asserts=False, events=events)
+    skipped = await _replay(
+        monkeypatch, PYTHON, has_direct=True, draft_asserts=False, events=events
+    )
+    assert "numeric_first" not in skipped.metrics["timing_ms"]
+    assert list(skipped.metrics["stage_tokens"]) == ["generate"]
     assert "numeric_audit:skipped" in events and "numeric_audit:start" not in events
     events.clear()
-    await _replay(
+    failed = await _replay(
         monkeypatch,
         PRICING,
         has_direct=True,
         draft_asserts=True,
         draft_claim=PRICING.claim.replace("60%", "150%"),
         events=events,
+    )
+    assert failed.refused
+    assert failed.metrics["stage_tokens"]["numeric_repair"]["completion"] == 4
+    assert failed.metrics["completion_tokens"] == 48
+    timings = failed.metrics["timing_ms"]
+    assert (
+        timings["numeric_first"] + timings["numeric_repair"]
+        <= (failed.metrics["stages_ms"]["numeric_audit"])
     )
     assert [name for name in events if name.startswith(("numeric_audit:", "provider:"))] == [
         "numeric_audit:start",
@@ -386,3 +418,25 @@ async def test_real_numeric_progress_precedes_model_wait(monkeypatch: pytest.Mon
         "provider:audit",
         "numeric_audit:invalid_fail_closed",
     ]
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+async def test_unavailable_audit_keeps_elapsed_but_never_invents_usage(
+    monkeypatch: pytest.MonkeyPatch, attempt: int
+) -> None:
+    failed = await _replay(
+        monkeypatch,
+        PRICING,
+        has_direct=True,
+        draft_asserts=True,
+        draft_claim=PRICING.claim.replace("60%", "150%"),
+        unavailable=attempt,
+    )
+    assert failed.refused and not failed.citations
+    assert failed.metrics["numeric_audit"]["status"] == "unavailable_fail_closed"
+    times = failed.metrics["timing_ms"]
+    assert "numeric_first" in times
+    assert ("numeric_repair" in times) is (attempt == 2)
+    usage = failed.metrics["stage_tokens"]
+    assert ("numeric_first" in usage) is (attempt == 2)
+    assert "numeric_repair" not in usage
