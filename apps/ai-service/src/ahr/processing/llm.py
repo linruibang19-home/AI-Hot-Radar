@@ -38,6 +38,7 @@ from ahr.processing.schemas import (
     SYSTEM_PROMPT,
     EnrichmentResult,
 )
+from ahr.provider_http import provider_verify
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +370,7 @@ class LlmClient:
     async def __aenter__(self) -> LlmClient:
         if self._client is None:
             self._client = httpx.AsyncClient(
+                verify=provider_verify(),
                 timeout=httpx.Timeout(
                     connect=self._config.connect_timeout,
                     read=self._config.read_timeout,

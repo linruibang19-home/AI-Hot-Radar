@@ -53,6 +53,13 @@ for (const width of [1440, 1920]) {
       await expect(page.locator('[role="alert"]')).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       expect(errors).toEqual([]);
+      if (["ask", "trace", "items"].includes(name)) {
+        const region = name === "ask" ? ".chat-turn" : name === "trace" ? ".ops-attempts" : ".all-feed";
+        const used = Math.round((await page.locator(region).boundingBox())!.width);
+        console.log(width, name, "used px", used);
+        if (width === 1920) expect(used).toBeGreaterThanOrEqual(name === "items" ? 1280 : 1450);
+        if (name === "ask") expect((await page.locator(".ask-body").boundingBox())!.width).toBeLessThanOrEqual(840);
+      }
       const file = name + "-" + width + ".png";
       await page.screenshot({ path: process.env.READING_OUTPUT ? resolve(process.env.READING_OUTPUT, file) : info.outputPath(file), animations: "disabled" });
     };
@@ -131,12 +138,41 @@ for (const width of [1440, 1920]) {
     await page.goto(site + "/admin/operations/models");
     await expect(page.locator(".ops-rate strong")).toHaveText("46.3%");
     await expect(page.locator(".ops-attempt")).toHaveCount(6);
+    // Reparse the exact initial markup and styles without any script or event
+    // listeners. A server-rendered visitor can filter before hydration.
+    const staticPage = await context.newPage();
+    await staticPage.setViewportSize(page.viewportSize()!);
+    const html = await page.locator(".ops-attempts").evaluate(node => node.outerHTML);
+    await staticPage.setContent('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
+      styles + '</style><body class="ops-view">' + html + '</body></html>');
+    const tab = staticPage.getByRole("radio", { name: /缓存命中/ });
+    // Observe the very first frame after a real click without installing an app handler.
+    await staticPage.evaluate(() => {
+      document.addEventListener("click", () => {
+        const start = performance.now();
+        requestAnimationFrame(() => {
+          const rows = Array.from(document.querySelectorAll<HTMLElement>(".ops-attempt"));
+          document.body.dataset.visible = String(rows.filter(row => row.offsetHeight).length);
+          document.body.dataset.elapsed = (performance.now() - start).toFixed(1);
+        });
+      }, { capture: true, once: true });
+    });
+    await tab.click();
+    await expect(staticPage.locator("body")).toHaveAttribute("data-visible", "2");
+    console.log(width, "first filter frame ms", await staticPage.locator("body").getAttribute("data-elapsed"));
+    await staticPage.keyboard.press("ArrowRight");
+    await expect(staticPage.getByRole("radio", { name: /未命中或刷新/ })).toBeChecked();
+    await expect(staticPage.locator('.ops-attempt:visible:not([data-group="fresh"])')).toHaveCount(0);
+    await staticPage.locator(".ops-attempt:visible summary").first().click();
+    await expect(staticPage.locator(".ops-attempt[open]")).toContainText("关键词召回");
+    await staticPage.close();
     await page.locator(".ops-attempt summary").first().click();
     await expect(page.locator(".ops-attempt[open]")).toContainText("关键词召回");
+    await page.locator("#attempt-history").evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 32));
     await shot("trace");
-    await page.getByRole("button", { name: /失败或拒答/ }).click();
+    await page.getByRole("radio", { name: /失败或拒答/ }).click();
     await expect(page.locator(".ops-attempt:visible")).toHaveCount(2);
-    await page.getByRole("button", { name: /缓存命中/ }).click();
+    await page.getByRole("radio", { name: /缓存命中/ }).click();
     await expect(page.locator(".ops-attempt:visible")).toHaveCount(2);
     await page.locator(".ops-attempt:visible summary").first().click();
     await expect(page.locator(".ops-attempt[open]:visible")).not.toContainText("检索合计");

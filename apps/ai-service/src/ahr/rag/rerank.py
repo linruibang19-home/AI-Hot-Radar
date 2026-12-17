@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from ahr.provider_http import provider_verify
+
 logger = logging.getLogger(__name__)
 
 # AHR-RAG-400 §6: fusion hands at most 100 candidates to the reranker, which
@@ -127,6 +129,7 @@ class RerankClient:
 
     async def __aenter__(self) -> RerankClient:
         self._client = httpx.AsyncClient(
+            verify=provider_verify(),
             base_url=self.config.base_url,
             timeout=self.config.timeout_seconds,
             headers={"Authorization": f"Bearer {self.config.api_key}"},

@@ -1,6 +1,4 @@
-"use client";
-
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 const views = [
   ["all", "全部"],
@@ -14,17 +12,18 @@ export function TraceFilter({ children, counts }: {
   children: ReactNode;
   counts: Record<typeof views[number][0], number>;
 }) {
-  const [filter, setFilter] = useState<typeof views[number][0]>("all");
   return (
-    <div className="trace-filter" data-filter={filter}>
-      <div role="group" aria-label="筛选最近问答" className="trace-options">
+    <div className="trace-filter">
+      <div role="radiogroup" aria-label="筛选最近问答" className="trace-options">
         {views.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)}>
-            {label} <span>{counts[key]}</span>
-          </button>
+          <label key={key}>
+            <input type="radio" name="trace-view" value={key} defaultChecked={key === "all"}
+              data-empty={counts[key] === 0} />
+            <span>{label} <b>{counts[key]}</b></span>
+          </label>
         ))}
       </div>
-      {!counts[filter] && <p role="status">最近记录中没有符合条件的问答。</p>}
+      <p role="status">最近记录中没有符合条件的问答。</p>
       {children}
     </div>
   );

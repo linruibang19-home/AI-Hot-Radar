@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from ahr.provider_http import provider_verify
+
 logger = logging.getLogger(__name__)
 
 # Pinned by V012: pgvector cannot compare vectors of differing dimensionality,
@@ -117,6 +119,7 @@ class EmbeddingClient:
 
     async def __aenter__(self) -> EmbeddingClient:
         self._client = httpx.AsyncClient(
+            verify=provider_verify(),
             base_url=self.config.base_url,
             timeout=self.config.timeout_seconds,
             headers={"Authorization": f"Bearer {self.config.api_key}"},

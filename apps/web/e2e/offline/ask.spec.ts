@@ -342,6 +342,39 @@ for (const width of [1440, 1920]) {
   });
 }
 
+for (const width of [1440, 1920]) {
+  test(`shows timed progress and indexes news bullets at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 1080 });
+    const question = "本周的图像编辑工具有哪些新功能？";
+    await page.getByRole("textbox", { name: "问题" }).fill(question);
+    await page.getByRole("button", { name: "提问", exact: true }).click();
+    const send = async (data: number[]) => page.evaluate(bytes =>
+      window.asks[0].stream.enqueue(Uint8Array.from(bytes)), data);
+    await expect(page.locator(".ask-steps [aria-current]")).toHaveCount(0);
+    await send(frame("stage", { stage: "select", evidence: 8 }));
+    await send(frame("stage", { stage: "generate", started: true }));
+    await expect(page.locator(".ask-steps [aria-current]")).toHaveText("生成答案");
+    await expect(page.locator(".ask-steps")).toContainText("8 段");
+    await expect(page.getByRole("timer")).toHaveText(/已用 [1-9]\d* 秒/);
+    await expect(page.getByRole("button", { name: "停止", exact: true })).toBeInViewport();
+    const file = "wait-" + width + ".png";
+    await page.screenshot({ path: process.env.READING_OUTPUT ? resolve(process.env.READING_OUTPUT, file) : info.outputPath(file), animations: "disabled" });
+    await send(frame("delta", { text: "支持编辑" }));
+    await expect(page.locator(".ask-wait")).toContainText("草稿");
+    await send([...frame("delta", { text: "标题" }), ...frame("delta", { text: "和背景" })]);
+    await expect(page.locator(".ask-draft")).toHaveText("支持编辑标题和背景");
+    await send(answer(question, "news", {
+      answerMarkdown: "- **分层导出** 支持独立编辑标题。\n- **局部修改** 可以替换背景。",
+    }));
+    await expect(page.getByRole("timer")).toHaveCount(0);
+    await expect(page.locator(".ask-draft")).toHaveCount(0);
+    if (width === 1920) {
+      await page.locator(".answer-index").getByText("局部修改").click();
+      await expect(page.locator(".ask-point-title").last()).toBeFocused();
+    }
+  });
+}
+
 test("updates real progress and keeps refusal notes and retrieval details on demand", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const question = "DeepSeek 最新模型有哪些？价格呢？";

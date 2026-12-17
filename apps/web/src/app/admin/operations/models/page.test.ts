@@ -76,6 +76,8 @@ describe("模型运行", () => {
         stages: { dense: 0, sparse: 150, retrieval: 698, generate: 3907, support: 166 },
       },
     ]);
+    expect(html).toContain('role="radiogroup"');
+    expect(html.match(/type="radio"/g)).toHaveLength(4);
     expect(html).toContain("37.5%");
     expect(html).toContain("3 / 8 轮命中");
     for (const label of ["精确命中", "语义命中", "未命中", "主动刷新", "Agent Trace"]) {
