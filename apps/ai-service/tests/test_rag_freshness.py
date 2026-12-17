@@ -106,7 +106,7 @@ async def replay(
     monkeypatch.setattr(service.psycopg, "connect", Mock(return_value=connection))
     monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(database_url="fixture"))
     monkeypatch.setattr(service, "load_item_metadata", Mock(return_value={}))
-    monkeypatch.setattr(service, "expand_parent", Mock(return_value=None))
+    monkeypatch.setattr(service, "expand_many", Mock(return_value={}))
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
     monkeypatch.setattr(
         service,

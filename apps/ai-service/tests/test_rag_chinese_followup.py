@@ -121,7 +121,7 @@ def replay(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     ):
         monkeypatch.setattr(service, name, Mock(return_value=[]))
     monkeypatch.setattr(service, "load_item_metadata", Mock(return_value={}))
-    monkeypatch.setattr(service, "expand_parent", Mock(return_value=None))
+    monkeypatch.setattr(service, "expand_many", Mock(return_value={}))
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
     monkeypatch.setattr(service, "_persist", Mock())
     monkeypatch.setattr(
