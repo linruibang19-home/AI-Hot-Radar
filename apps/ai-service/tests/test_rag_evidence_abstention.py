@@ -101,6 +101,7 @@ async def _replay(
     weak_score: float = 0.12,
     draft_claim: str | None = None,
     second_claim: str | None = None,
+    events: list[str] | None = None,
 ) -> service.Answer:
     # Python's weak paragraph is in the same official release. Keep the same
     # hit in both arms and only expose the supporting sibling in the positive arm.
@@ -178,10 +179,17 @@ async def _replay(
     )
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
 
+    async def report(name: str, detail: dict[str, object]) -> None:
+        if events is not None:
+            state = "start" if detail.get("started") else detail.get("status", "end")
+            events.append(f"{name}:{state}")
+
     async def summarize(*, user_prompt: str, **_kwargs) -> tuple[str, TokenUsage]:
         assert json.dumps(hit.text, ensure_ascii=False)[1:-1] in user_prompt
         assert (json.dumps(pair.direct.text, ensure_ascii=False)[1:-1] in user_prompt) is has_direct
         if "候选答案 JSON：" in user_prompt:
+            if events is not None:
+                events.append("provider:audit")
             return '{"verdict":"ok"}', TokenUsage()
         sentences = [claim, second_claim] if second_claim else [claim]
         raw = {
@@ -211,6 +219,7 @@ async def _replay(
         ),
         asked_at=ASKED_AT,
         persist=False,
+        on_stage=report,
     )
 
 
@@ -341,3 +350,39 @@ async def test_high_relevance_cannot_validate_the_wrong_price_denominator(
         assert answer.citations[0].excerpt == PRICING.direct.text
     else:
         assert answer.metrics["numeric_audit"]["status"] == "invalid_fail_closed"
+
+
+async def test_real_numeric_progress_precedes_model_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    await _replay(monkeypatch, PRICING, has_direct=True, draft_asserts=True, events=events)
+    expected = [
+        "prepare:start",
+        "retrieve:start",
+        "generate:start",
+        "generate:end",
+        "numeric_audit:start",
+        "provider:audit",
+        "numeric_audit:passed",
+        "support:start",
+        "support:end",
+    ]
+    assert [e for e in events if e in expected] == expected
+    events.clear()
+    await _replay(monkeypatch, PYTHON, has_direct=True, draft_asserts=False, events=events)
+    assert "numeric_audit:skipped" in events and "numeric_audit:start" not in events
+    events.clear()
+    await _replay(
+        monkeypatch,
+        PRICING,
+        has_direct=True,
+        draft_asserts=True,
+        draft_claim=PRICING.claim.replace("60%", "150%"),
+        events=events,
+    )
+    assert [name for name in events if name.startswith(("numeric_audit:", "provider:"))] == [
+        "numeric_audit:start",
+        "provider:audit",
+        "numeric_audit:start",
+        "provider:audit",
+        "numeric_audit:invalid_fail_closed",
+    ]

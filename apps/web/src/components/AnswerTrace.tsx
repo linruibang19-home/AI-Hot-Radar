@@ -112,7 +112,7 @@ const STAGE_LABELS: Record<string, string> = {
   parent: "扩展母块",
   generate: "生成",
   support: "支持度校验",
-  numeric_audit: "数字核对",
+  numeric_audit: "数字核验",
 };
 
 /** Stages below this share of the total are summed rather than listed; six
@@ -146,11 +146,58 @@ function score(value: number | null) {
   return value === null ? "" : value.toFixed(4);
 }
 
-/** A local waiting state followed by the latest confirmed server stage. */
+const STEP_NAMES = ["理解问题", "检索原文", "生成答案", "数字核验", "引用核验"];
+
+function duration(ms: number) {
+  return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " 秒";
+}
+
+function auditLabel(status?: string) {
+  if (status === "skipped") return "未触发";
+  if (typeof status === "string" && status.endsWith("_fail_closed")) return "未通过";
+  if (status === "passed" || status === "repaired") return "已完成";
+  return undefined;
+}
+
+/** Only show recorded work. There may be no audit, e.g. a composite brief. */
+export function CompletedProgress({ turn }: { turn: AnswerPayload }) {
+  const metrics = turn.metrics;
+  if (!metrics || turn.kind === "clarification" || turn.kind === "corpus_stats") return null;
+  const cached = metrics.cache?.outcome;
+  if (cached === "exact" || cached === "semantic") {
+    return <div className="ask-finished">已复用{cached === "exact" ? "相同" : "相似"}问题的回答 · 本轮未重新生成</div>;
+  }
+  const ms = metrics.stages_ms ?? {};
+  const retrieval = ["embed", "dense", "sparse", "temporal", "fuse", "rerank", "select", "parent", "capability_retrieval"]
+    .flatMap(name => ms[name] == null ? [] : [ms[name]]);
+  const audit = auditLabel(metrics.numeric_audit?.status);
+  const timings = [ms.plan, retrieval.length ? retrieval.reduce((a, b) => a+b) : undefined,
+    ms.generate, ms.numeric_audit, ms.support];
+  if (!timings.some(t => t != null) && !audit) return null;
+  return (
+    <div className="ask-finished">
+      <ol className="ask-steps" aria-label="本轮处理记录">
+        {STEP_NAMES.map((name, index) => {
+          const value = timings[index];
+          const note = index === 3 ? audit : undefined;
+          if (value == null && !note) return null;
+          return (
+            <li key={name} data-past={!turn.refused && (!note || note === "已完成")} data-audit={note}>
+              {name}<span>{note && note !== "已完成" ? note : value == null ? note : duration(value)}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {metrics.total_ms != null && <strong>整轮 {duration(metrics.total_ms)}</strong>}
+    </div>
+  );
+}
+
+/** Local elapsed time never advances a stage. Only server events can do that. */
 export function LiveProgress({
   stages, startedAt, drafting,
 }: {
-  stages: { stage: string; evidence?: number }[];
+  stages: NonNullable<AnswerPayload["stages"]>;
   startedAt: number;
   drafting: boolean;
 }) {
@@ -161,21 +208,27 @@ export function LiveProgress({
     return () => window.clearInterval(interval);
   }, [startedAt]);
 
-  const stage = stages.at(-1)?.stage;
+  const last = stages.at(-1);
+  const stage = last?.stage;
   const evidence = stages.findLast(event => event.stage === "select")?.evidence;
-  const step = stage === "support" || stage === "numeric_audit" ? 2
-    : stage === "generate" || drafting ? 1 : stage ? 0 : -1;
+  const audit = stages.findLast(event => event.stage === "numeric_audit");
+  const note = auditLabel(audit?.status);
+  const rechecking = audit?.attempt === 2;
+  const step = stage === "support" ? 4 : stage === "numeric_audit" ? 3 :
+    stage === "generate" ? 2 : stage === "prepare" ? 0 : stage && stage !== "cache" ? 1 : -1;
   const labels: Record<string, string> = {
+    prepare: "正在理解问题",
     cache: "正在读取缓存答案",
     fuse: "正在筛选原文",
     rerank: "正在筛选原文",
     select: "正在筛选原文",
     parent: "正在筛选原文",
-    generate: "正在整理答案",
-    numeric_audit: "正在核对引用",
-    support: "正在核对引用",
+    capability_search: "正在检索已确认型号的能力证据",
+    generate: last?.finished ? "已生成草稿" : "正在整理答案",
+    numeric_audit: note ? "数字核验" + note : rechecking ? "正在复核数字关系" : "正在核验数字关系",
+    support: last?.ms != null ? "正在整理核验结果" : "正在核对引用",
   };
-
+  const finished = last?.finished || (step === 3 && note) || (step === 4 && last?.ms != null);
   return (
     <div className="ask-wait">
       <div className="ask-wait-line">
@@ -187,13 +240,22 @@ export function LiveProgress({
       </div>
       {stage !== "cache" && (
         <ol className="ask-steps" aria-label="回答进度">
-          {["检索原文", "生成答案", "核对引用"].map((label, i) => (
-            <li key={label} aria-current={i === step ? "step" : undefined} data-past={i < step}>
-              {label}{i === 0 && evidence != null && <span> · {evidence} 段</span>}
-            </li>
-          ))}
+          {STEP_NAMES.map((label, i) => {
+            const done = i === 3 ? note === "已完成" : i < step || (i === step && !!finished);
+            const detail = i === 1 && evidence != null ? evidence + " 段" :
+              i === 3 ? note ?? (step > 3 ? "无记录" : null) : null;
+            return (
+              <li key={label} aria-current={i === step && !finished ? "step" : undefined}
+                data-past={done} data-audit={i === 3 ? note : undefined}>
+                {label}{detail && <span>{detail}</span>}
+              </li>
+            );
+          })}
         </ol>
       )}
+      {step === 3 && !note && <div className="numeric-notice">
+        <b>{rechecking ? "数字核验 · 第二次检查" : "数字核验进行中"}</b> 正在对照原文检查数值、单位和比较基准，草稿可能调整。
+      </div>}
       {drafting && <small>以下为草稿，引用尚未核验</small>}
       {!drafting && seconds >= 10 && <small>可以停止后按原问题和日期重试。</small>}
     </div>

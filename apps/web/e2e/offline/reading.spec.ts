@@ -43,7 +43,7 @@ for (const width of [1440, 1920]) {
       if (url.origin === "https://original.test") return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>原始发布说明</h1>" });
       if (url.origin !== site) { errors.push("external request"); return route.abort(); }
       if (url.pathname === "/bundle.js") return route.fulfill({ contentType: "application/javascript", body: bundle });
-      return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Hot Radar · 离线验收</title><style>' + styles + '</style><body><div id="root"></div><script src="/bundle.js"></script></body></html>' });
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>AI Hot Radar · 离线验收</title><style>' + styles + '</style><body><div id="root"></div><script src="/bundle.js"></script></body></html>' });
     });
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 1080 });
     await page.clock.setFixedTime(new Date("2026-12-17T02:15:00Z"));

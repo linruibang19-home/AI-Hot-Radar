@@ -237,6 +237,22 @@ async def ask(request: AskRequest, http: Request) -> dict[str, object]:
     return answer.as_dict()
 
 
+@router.get("/starters")
+def starters(
+    timeFrom: date | None = None, timeTo: date | None = None
+) -> dict[str, list[dict[str, str]]]:
+    import psycopg
+
+    from ahr.rag.starters import recent_starters
+
+    if (timeFrom is None) != (timeTo is None) or (timeFrom and timeTo and timeFrom > timeTo):
+        raise HTTPException(422, "Invalid calendar window")
+    try:
+        return {"starters": recent_starters(timeFrom, timeTo)}
+    except psycopg.Error as exc:
+        raise HTTPException(503, "Starter questions unavailable") from exc
+
+
 @router.get("/suggestions/{query_id}")
 async def suggestions(query_id: str) -> dict[str, object]:
     """Follow-ups this answer's own sources could support.
