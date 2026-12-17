@@ -99,6 +99,34 @@ def test_readback_groups_by_hit_and_chunk_set_and_never_exposes_private_keys() -
     assert service._as_conversation(row)["citations"][0]["excerpt"] == DEFAULT
 
 
+def test_english_duration_requires_an_unambiguous_unit_for_both_endpoints() -> None:
+    target = numeric_targets("用时从 11 分钟缩短至 2 分钟 [1]。")[1]
+    for phrase in (
+        "two minutes per task, down from 11, with similar accuracy.",
+        "11 minutes per task to about 2, at similar accuracy.",
+        "two minutes to complete a task, compared to 11 minutes.",
+    ):
+        assert phrase in focus_excerpt(DEFAULT + "\n" + phrase, target, DEFAULT)
+    for phrase in (
+        "two minutes per task, down from 11 seconds.",
+        "two minutes per task, down from 11.5 hours.",
+        "two minutes, build v11.",
+        "two minutes, up from 11% of clients.",
+    ):
+        assert focus_excerpt(DEFAULT + phrase, target, DEFAULT) == DEFAULT
+
+
+def test_two_windows_keep_a_long_speed_comparison_and_short_duration() -> None:
+    target = numeric_targets("标准和快速为17倍和26倍 [1]。用时从11分钟到2分钟 [1]。")[1]
+    first = "17 times as fast " + ("as the previous model " * 5) + "26 times as fast."
+    second = "two minutes per task, down from 11."
+    text = DEFAULT + first + "\n\n" + "other context " * 30 + second
+    excerpt = focus_excerpt(text, target, DEFAULT)
+    assert "17 times" in excerpt and "26 times" in excerpt and second in excerpt
+    assert len(excerpt) <= EXCERPT_CHARS
+    assert focus_excerpt(DEFAULT + "17 times a day and 26 times a day", target, DEFAULT) == DEFAULT
+
+
 def test_already_visible_passage_keeps_original_context() -> None:
     lead = "测量范围。" + MINUTES + "设备差异。"
     target = numeric_targets(BODY)[1]
