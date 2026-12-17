@@ -406,6 +406,8 @@ function renderWithCitations(
  * paragraph before any list (`rag-answer-v2`); this is the half that makes that
  * structure visible instead of flattening it back out.
  */
+const bulletLine = /^[-*·]\s+(.*)$/;
+const pointTitle = /^\*\*([^*]+)\*\*/;
 const sectionHeading = /^#{1,6}\s+(.+)$/;
 
 function renderAnswerBody(
@@ -430,8 +432,9 @@ function renderAnswerBody(
     blocks.push(
       <ul key={block} className="ask-points">
         {items.map((item, index) => {
+          const titled = pointTitle.test(item);
           return (
-            <li key={index}>
+            <li key={index} className={titled ? "ask-point-title" : undefined} tabIndex={titled ? -1 : undefined}>
               {renderWithCitations(item, citations, onFocus, active, turnKey, seen)}
             </li>
           );
@@ -447,7 +450,7 @@ function renderAnswerBody(
       continue;
     }
 
-    const bullet = /^[-*·]\s+(.*)$/.exec(line);
+    const bullet = bulletLine.exec(line);
     if (bullet) {
       bullets.push(bullet[1]);
       continue;
@@ -515,20 +518,29 @@ function ChatTurn({
   const range = turn.plan?.time_range;
   const limitations = turn.limitations;
   const generationFailed = turn.metrics?.refusal_cause === "generation_unavailable";
-  const headings = turn.refused || generationFailed || turn.kind === "clarification" ? []
-    : turn.answerMarkdown.split("\n").flatMap(line => {
-      const heading = sectionHeading.exec(line.trim());
-      return heading ? [heading[1].replace(/\*\*|\[\d+\]/g, "").trim()] : [];
-    });
+  const headings: string[] = [];
+  const topics: string[] = [];
+  if (!turn.refused && !generationFailed && turn.kind !== "clarification") {
+    for (const raw of turn.answerMarkdown.split("\n")) {
+      const line = raw.trim();
+      const heading = sectionHeading.exec(line);
+      if (heading) headings.push(heading[1]);
+      const point = pointTitle.exec(bulletLine.exec(line)?.[1] ?? "");
+      if (point) topics.push(point[1]);
+    }
+  }
+  // News digests may have bold product names instead of section headings.
+  const usePoints = headings.length < 2;
+  const outline = (usePoints ? topics : headings).map(title => title.replace(/\*\*|\[\d+\]/g, "").trim());
 
   return (
     <article className={`chat-turn${isLatest ? " is-latest" : ""}`}>
-      {headings.length >= 2 && (
+      {outline.length >= 2 && (
         <nav className="answer-index" aria-label="本轮目录">
           <h3>本轮目录</h3>
-          {headings.map((label, i) => (
+          {outline.map((label, i) => (
             <button key={i} type="button" onClick={event => {
-              const section = event.currentTarget.closest("article")?.querySelectorAll<HTMLElement>(".ask-section-title")[i];
+              const section = event.currentTarget.closest("article")?.querySelectorAll<HTMLElement>(usePoints ? ".ask-point-title" : ".ask-section-title")[i];
               section?.focus({ preventScroll: true });
               section?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
             }}>{label || `第 ${i + 1} 节`}</button>
@@ -758,7 +770,10 @@ function ChatTurn({
               aria-label={`查看原文段落 ${row.number} · ${row.sourceName}`}
               onClick={(event) => focusCitation(row.number, event.currentTarget)}>
               <span>{row.number}</span>
-              <span><b>{row.sourceName}</b><small>{row.title}</small></span>
+              <span>
+                <b>{row.sourceName}</b><small>{row.title}</small>
+                {row.excerpt && <span className="source-preview">{citationSnippet(row.excerpt)}</span>}
+              </span>
             </button>
           ))}
         </aside>
@@ -778,7 +793,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   const [draft, setDraft] = useState<AskRequest>({ question: "" });
   const [turns, setTurns] = useState<AnswerPayload[]>(initial ? [initial] : []);
   const [selectedTurn, setSelectedTurn] = useState<number | null>(null);
-  const [pending, setPending] = useState<AskRequest | null>(null);
+  const [pending, setPending] = useState<(AskRequest & { startedAt: number }) | null>(null);
   const loading = pending !== null;
   const [error, setError] = useState<AskError | null>(null);
   const [stages, setStages] = useState<StageEvent[]>([]);
@@ -976,7 +991,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     const { attempt } = request;
     const { signal } = beginRequest();
     setError(null);
-    setPending(request);
+    setPending({ ...request, startedAt: performance.now() });
     setSelectedTurn(null);
     setDraft((prior) => (prior.question === text ? { ...prior, question: "" } : prior));
     setRangeEditor(null);
@@ -988,6 +1003,14 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
       retainRequest(retryRequest, { message, retry: canRetry ? retryRequest : undefined });
     };
 
+    // Show the first draft immediately. Coalesce later token bursts into at
+    // most one Markdown render per frame. The verified answer never waits.
+    let draftFrame: number | undefined;
+    let draftText = "";
+    const paintDraft = () => {
+      draftFrame = undefined;
+      if (!signal.aborted) setStreamed(draftText);
+    };
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
       const response = await fetch("/api/ask?stream=1", {
@@ -1045,7 +1068,10 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
             seen = [...seen, payload as StageEvent];
             setStages(seen);
           } else if (event === "delta") {
-            setStreamed((prior) => prior + String(payload.text ?? ""));
+            const first = !draftText;
+            draftText += String(payload.text ?? "");
+            if (first) paintDraft();
+            else draftFrame ??= requestAnimationFrame(paintDraft);
           } else if (event === "answer") {
             // The progress rides along on the turn, so this answer keeps its
             // own trace once the next question has been asked.
@@ -1103,6 +1129,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
     } catch {
       if (!signal.aborted) fail("网络错误");
     } finally {
+      if (draftFrame !== undefined) cancelAnimationFrame(draftFrame);
       if (reader) {
         void reader.cancel().catch(() => undefined);
         reader.releaseLock();
@@ -1315,7 +1342,7 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
               </header>
               <div className="chat-reply">
                 <div className="ask-answer">
-                  <LiveProgress stages={stages} />
+                  <LiveProgress stages={stages} startedAt={pending.startedAt} drafting={Boolean(streamed)} />
                   {/* `.ask-draft`, deliberately *not* `.ask-body`: a partial
                       answer and a verified one must not look the same to
                       anything reading the DOM. Reusing the class made "the

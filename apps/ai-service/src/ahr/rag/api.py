@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from ahr.config import get_settings
 from ahr.processing.llm import LlmClient, LlmUnavailableError
 from ahr.processing.llm import build_client_from_env as build_llm
+from ahr.provider_http import answer_transport
 from ahr.rag.answer import Answer
 from ahr.rag.embeddings import EmbeddingClient, EmbeddingUnavailableError
 from ahr.rag.embeddings import build_client_from_env as build_embedder
@@ -225,9 +226,10 @@ async def ask(request: AskRequest, http: Request) -> dict[str, object]:
         raise HTTPException(status_code=422, detail="question must not be blank")
 
     await _enforce_quota(http)
-    _enforce_spend()
+    clients = await asyncio.to_thread(_preflight)
     answer = await _answer(
         question,
+        clients=clients,
         bypass_cache=_bypass_cache(http),
         window_override=request.window(),
         conversation_id=_conversation_id(request),
@@ -446,6 +448,13 @@ def _clients() -> tuple[Any, Any, Any]:
     return embedder, reranker, llm
 
 
+def _preflight() -> tuple[Any, Any, Any]:
+    # Both checks read PostgreSQL. Keep them off the event loop, before the
+    # response starts, and use the very same provider snapshot for this answer.
+    _enforce_spend()
+    return _clients()
+
+
 async def _answer(
     question: str,
     on_stage: Any = None,
@@ -454,9 +463,10 @@ async def _answer(
     bypass_cache: bool = False,
     window_override: tuple[date, date] | None = None,
     conversation_id: str | None = None,
+    clients: tuple[Any, Any, Any],
 ) -> Answer:
-    embedder, reranker, llm = _clients()
-    async with embedder, llm:
+    embedder, reranker, llm = clients
+    async with answer_transport(), embedder, llm:
         if reranker is not None:
             async with reranker:
                 return await answer_question(
@@ -500,11 +510,10 @@ async def ask_stream(request: AskRequest, http: Request) -> StreamingResponse:
     # Before the stream opens, so a refusal is a 429 the client can read rather
     # than a 200 whose first event says it was rejected.
     await _enforce_quota(http)
-    _enforce_spend()
 
     # Provider failures are raised before the response starts, so a missing key
     # is still a 503 rather than a 200 whose first event says it failed.
-    _clients()
+    clients = await asyncio.to_thread(_preflight)
     bypass = _bypass_cache(http)
     window = request.window()
     conversation = _conversation_id(request)
@@ -522,6 +531,7 @@ async def ask_stream(request: AskRequest, http: Request) -> StreamingResponse:
             try:
                 answer = await _answer(
                     question,
+                    clients=clients,
                     on_stage=on_stage,
                     on_delta=on_delta,
                     bypass_cache=bypass,

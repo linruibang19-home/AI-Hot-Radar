@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import type { AnswerPayload, TraceRow } from "@/components/AskPanel";
 import { formatDateTime } from "@/lib/datetime";
 import { queryTypeLabel } from "@/lib/query-type-label";
@@ -146,12 +148,25 @@ function score(value: number | null) {
 
 /** A local waiting state followed by the latest confirmed server stage. */
 export function LiveProgress({
-  stages,
+  stages, startedAt, drafting,
 }: {
-  stages: { stage: string; started?: boolean }[];
+  stages: { stage: string; evidence?: number }[];
+  startedAt: number;
+  drafting: boolean;
 }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const tick = () => setSeconds(Math.floor((performance.now() - startedAt) / 1000));
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [startedAt]);
+
   const stage = stages.at(-1)?.stage;
+  const evidence = stages.findLast(event => event.stage === "select")?.evidence;
+  const step = stage === "support" || stage === "numeric_audit" ? 2
+    : stage === "generate" || drafting ? 1 : stage ? 0 : -1;
   const labels: Record<string, string> = {
+    cache: "正在读取缓存答案",
     fuse: "正在筛选原文",
     rerank: "正在筛选原文",
     select: "正在筛选原文",
@@ -162,10 +177,26 @@ export function LiveProgress({
   };
 
   return (
-    <p className="ask-progress" role="status">
-      <span aria-hidden="true" />
-      {stage ? labels[stage] ?? "正在查找原文" : "已提交，等待响应"}
-    </p>
+    <div className="ask-wait">
+      <div className="ask-wait-line">
+        <p className="ask-progress" role="status">
+          <span aria-hidden="true" />
+          {stage ? labels[stage] ?? "正在查找原文" : "已提交，等待响应"}
+        </p>
+        <span role="timer">已用 {seconds} 秒</span>
+      </div>
+      {stage !== "cache" && (
+        <ol className="ask-steps" aria-label="回答进度">
+          {["检索原文", "生成答案", "核对引用"].map((label, i) => (
+            <li key={label} aria-current={i === step ? "step" : undefined} data-past={i < step}>
+              {label}{i === 0 && evidence != null && <span> · {evidence} 段</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {drafting && <small>以下为草稿，引用尚未核验</small>}
+      {!drafting && seconds >= 10 && <small>可以停止后按原问题和日期重试。</small>}
+    </div>
   );
 }
 

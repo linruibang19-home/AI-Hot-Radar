@@ -3,6 +3,8 @@
   margin-inline: auto;
 }
 
+.main-inner:has(> .ops-view .ops-attempts) { max-width: 1480px; }
+
 .ops-view {
   --line: #dce3e0;
   --quiet: #52635f;
