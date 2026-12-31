@@ -6,13 +6,41 @@ import { EventsBoard, HeatBoard, TopicsBoard } from "./Boards";
 import { PageHead } from "./ReadingShell";
 import { Sidebar } from "./Sidebar";
 import { CategoryTabs } from "./CategoryTabs";
+import { readingExport } from "./ReadingTools";
 
+const query = vi.hoisted(() => new URLSearchParams());
 vi.mock("next/navigation", () => ({
+  useSearchParams: () => query,
   usePathname: () => "/vendors/lab",
   useRouter: () => ({}),
 }));
 
 describe("shared reading views", () => {
+  it("exports just portable article and topic fields", () => {
+    const saved = [{ title: "示例", href: "/items/a", extra: "omit" }];
+    const topics = [{ title: "实验室", href: "/vendors/lab" }];
+    expect(JSON.parse(readingExport({ saved, topics }))).toEqual({
+      version: 1, saved: [{ title: "示例", href: "/items/a" }], topics,
+    });
+  });
+
+  it("reads a shared category and recovers gracefully if the category disappears", () => {
+    const page = () => renderToStaticMarkup(createElement(HeatBoard, {
+      items: ["甲", "乙"].map(id => ({
+        id, title: id, heat: 4, independentSources: 1, sourceName: "研究所", contentType: id,
+      })),
+    }));
+    try {
+      query.set("view", "乙");
+      expect(page()).not.toContain('href="/items/甲"');
+      expect(page()).toContain('href="/items/乙"');
+      query.set("view", "失效");
+      expect(page()).toContain('href="/items/甲"');
+    } finally {
+      query.delete("view");
+    }
+  });
+
   it("highlights only the topic map when reading a vendor", () => {
     const links = renderToStaticMarkup(createElement(Sidebar)).match(/<a [^>]*aria-current="page"[^>]*>/g);
     expect(links).toHaveLength(1);

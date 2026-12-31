@@ -9,11 +9,15 @@ export function followUpDraft(search: string) {
   return title ? `关于「${Array.from(title).slice(0, 128).join("")}」，原文确认了哪些关键信息？` : "";
 }
 
-export function feedPath(path: "/" | "/items", filters: { category?: string; q?: string; sort?: string }) {
+export function feedPath(path: "/" | "/items", filters: { category?: string; q?: string; sort?: string; day?: string; source?: string }) {
   const search = new URLSearchParams();
   for (const key of ["category", "q", "sort"] as const) {
     const value = filters[key];
     if (value && typeof value === "string") search.set(key, value);
+  }
+  if (path === "/items") {
+    if (filters.day && /^\d{4}-\d{2}-\d{2}$/.test(filters.day)) search.set("day", filters.day);
+    if (filters.source && /^[\w.:-]{1,128}$/.test(filters.source)) search.set("source", filters.source);
   }
   return search.size ? path + "?" + search : path;
 }

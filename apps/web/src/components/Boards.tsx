@@ -5,7 +5,7 @@ import { useState } from "react";
 import { formatDate } from "@/lib/datetime";
 import { formatStorySources, type HotItem, type StorySummary, type MapCard, type VendorMapCard } from "@/lib/api";
 import { heatBadge, showsHeatBadge } from "@/lib/heat";
-import { Bookmark, useTopicLinks } from "./ReadingTools";
+import { Bookmark, useBoardFilter, useTopicLinks } from "./ReadingTools";
 import { FollowUpLink } from "./FollowUpLink";
 import { BriefLink, SourceMark } from "./ReadingShell";
 import { CONTENT_TYPE_LABELS } from "./ItemCard";
@@ -23,8 +23,8 @@ function Switches({ labels, active, onChange }: {
 }
 
 export function HeatBoard({ items }: { items: HotItem[] }) {
-  const [filter, setFilter] = useState("全部热点");
   const kinds = Array.from(new Set(items.map(i => label(i.contentType))));
+  const [filter, setFilter] = useBoardFilter(["全部热点", ...kinds]);
   const peak = Math.max(...items.map(i => i.heat), 1);
   return <>
     <Switches labels={["全部热点", ...kinds]} active={filter} onChange={setFilter} />
@@ -63,12 +63,13 @@ export function HeatBoard({ items }: { items: HotItem[] }) {
 }
 
 export function EventsBoard({ stories }: { stories: StorySummary[] }) {
-  const [filter, setFilter] = useState("全部事件");
+  const options = ["全部事件", ...new Set(stories.map(s => label(s.contentType)))];
+  const [filter, setFilter] = useBoardFilter(options);
   const [slug, setSlug] = useState("");
   const shown = stories.filter(s => filter === "全部事件" || label(s.contentType) === filter);
   const selected = shown.find(s => s.slug === slug) ?? shown[0];
   return <>
-    <Switches labels={["全部事件", ...new Set(stories.map(s => label(s.contentType)))]}
+    <Switches labels={options}
       active={filter} onChange={value => { setFilter(value); setSlug(""); }} />
     <div className="reading-grid">
       <section aria-label="事件列表">
@@ -107,12 +108,13 @@ export function EventsBoard({ stories }: { stories: StorySummary[] }) {
 export type TopicSection = { name: string; cards: ((MapCard | VendorMapCard) & { href: string })[] };
 const paths = ["M5 5h14v14H5zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m14 0h3M2 15h3m14 0h3M9 9h6v6H9z","m7 6-6 6 6 6m10-12 6 6-6 6M14 4l-4 16","m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5","M5 20V9m7 11V3m7 17v-7"];
 export function TopicsBoard({ sections }: { sections: TopicSection[] }) {
-  const [filter, setFilter] = useState("全部主题");
+  const options = ["全部主题", ...sections.map(g => g.name), "已关注"];
+  const [filter, setFilter] = useBoardFilter(options);
   const followed = useTopicLinks();
   const visible = sections.flatMap(group => group.cards.map(card => ({ ...card, group: group.name })))
     .filter(card => filter === "全部主题" || filter === card.group || (filter === "已关注" && followed.some(t => t.href === card.href)));
   return <>
-    <Switches labels={["全部主题", ...sections.map(g => g.name), "已关注"]} active={filter} onChange={setFilter} />
+    <Switches labels={options} active={filter} onChange={setFilter} />
     {!visible.length && <p className="empty">这里还没有主题。点击主题旁的加号即可关注。</p>}
     <div className="map-grid">
       {visible.map((card, index) => <article key={card.href} className="panel map-tile">

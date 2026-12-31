@@ -1,10 +1,42 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 type Entry = { href: string; title: string };
 type Preferences = { compact: boolean; saved: Entry[]; topics: Entry[] };
+
+// The App Router observes native history updates without reloading the feed.
+export function useBoardFilter(labels: string[]) {
+  const requested = useSearchParams().get("view");
+  const active = requested && labels.includes(requested) ? requested : labels[0];
+  return [active, (name: string) => setReadingFilters({ view: name === labels[0] ? "" : name })] as const;
+}
+
+export function setReadingFilters(filters: { view?: string; day?: string; source?: string }) {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  if (url.href !== window.location.href) window.history.pushState(null, "", url.href);
+}
+
+export function readingExport({ saved, topics }: Pick<Preferences, "saved" | "topics">) {
+  const copy = ({ title, href }: Entry) => ({ title, href });
+  return JSON.stringify({ version: 1, saved: saved.map(copy), topics: topics.map(copy) }, null, 2);
+}
+
+function downloadShelf() {
+  const link = document.createElement("a");
+  const file = new Blob([readingExport(read())], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  link.href = url;
+  link.download = "AI-Hot-Radar.json";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const empty: Preferences = { compact: false, saved: [], topics: [] };
 const key = "ahr.reading.v1";
 let snapshot = empty;
@@ -107,7 +139,11 @@ export function ReaderShelf() {
       </div>
       {!list.length && <p>{tab === "saved" ? "点击动态旁的书签，稍后在这里阅读。" : "在主题地图中点击加号，关注你感兴趣的主题。"}</p>}
       {list.map(v => <div key={v.href}><Link href={v.href} onClick={() => ref.current?.close()}>{v.title}</Link><Bookmark {...v} topic={tab === "topics"} /></div>)}
-      <small>仅保存在当前浏览器，每类最多保留最近 250 项。</small>
+      <div>
+        <small>仅保存在当前浏览器，每类最多保留最近 250 项。</small>
+        {(saved.length > 0 || topics.length > 0) &&
+          <button type="button" className="read-retry" onClick={downloadShelf}>导出收藏与关注</button>}
+      </div>
     </dialog>
   </div>;
 }
