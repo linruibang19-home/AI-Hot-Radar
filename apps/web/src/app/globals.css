@@ -9,19 +9,23 @@
      light because the CSS is explicit; this covers what the CSS cannot reach. */
   color-scheme: light;
 
-  --bg: #f6f7f8;
+  --bg: #f6f8f9;
   --surface: #ffffff;
-  --border: #e6e7e5;
-  --border-soft: #eeefed;
-  --text: #16181a;
-  --text-soft: #3f4247;
-  --muted: #74787e;
+  --border: #dfe7e8;
+  --border-soft: #ebf0f1;
+  --text: #152b34;
+  --text-soft: #354c57;
+  --muted: #586e7a;
   --muted-2: #9aa0a6;
-  --accent: #0f6e5c;
-  --accent-soft: #e8f2ef;
+  --accent: #006d5e;
+  --accent-soft: #e2f4ee;
   --accent-ink: #0b5648;
   --hot: #c2410c;
-  --sidebar-w: 232px;
+  --sidebar-w: clamp(210px, 13vw, 242px);
+  --panel-radius: 15px;
+  --rail: clamp(310px, 21vw, 396px);
+  --gutter: clamp(32px, 2.65vw, 50px);
+  --font: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
 
   /* 字号标度。此前没有基准：body 不设 font-size，于是每个组件相对浏览器默认值
      各自往下调，攒出 199 处声明、49 种取值，其中 42 处 ≤11px，最小 9px。中文
@@ -30,10 +34,10 @@
   --fs-xs: 12px; /* 角标、计数、时间戳：不成句的内容 */
   --fs-sm: 13px; /* 元信息、次要标注 */
   --fs-base: 14px; /* 表格、密集列表 */
-  --fs-md: 15px; /* 正文：一切成句的中文 */
-  --fs-lg: 16px; /* 卡片标题、列表主标题 */
+  --fs-md: 16px; /* 正文：一切成句的中文 */
+  --fs-lg: 18px; /* 卡片标题、列表主标题 */
   --fs-xl: 20px; /* 区块标题 */
-  --fs-2xl: 27px; /* 页面标题 */
+  --fs-2xl: 28px; /* 页面标题 */
   --fs-3xl: 40px; /* 数值大字 */
 }
 
@@ -45,13 +49,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    "PingFang SC",
-    "Microsoft YaHei",
-    sans-serif;
+  font-family: var(--font);
   font-size: var(--fs-md);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;

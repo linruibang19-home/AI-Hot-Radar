@@ -79,17 +79,7 @@ a.follow-up { display: inline-flex; gap: 5px; }
 .all-feed .card-title { font-size: var(--fs-lg); }
 .all-feed .card-summary { font-size: var(--fs-base); }
 .all-feed .reading-actions { margin-top: 5px; }
-@media (min-width: 1600px) {
-  .all-feed { max-width: 1300px; }
-  .all-feed .card {
-    display: grid; grid-template-columns: minmax(0, 1fr) 210px; column-gap: 32px;
-  }
-  .all-feed .card > * { grid-column: 1; min-width: 0; }
-  .all-feed .card .reading-actions {
-    grid-column: 2; grid-row: 1 / span 4; align-self: center; align-content: center; margin: 0;
-    border-left: 1px solid var(--border); padding-left: 20px;
-  }
-}
+
 @media (min-width: 1200px) {
   .reading-grid { grid-template-columns: minmax(0, 1fr) clamp(285px, 21vw, 364px); }
   .reading-index { position: sticky; top: 20px; }
@@ -108,8 +98,8 @@ a.follow-up { display: inline-flex; gap: 5px; }
   --qa-green: #056f63;
   --qa-line: #dce6e7;
   --qa-shadow: 0 2px 6px #183d4805;
-  background: radial-gradient(ellipse at 56% 14%, #e8f7f2, transparent 45%), #f5f8f8;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  background: var(--bg);
+  font-family: var(--font);
   color: var(--qa-ink);
 }
 .ask-workspace :is(button, input, textarea, select) { font-family: inherit; }
@@ -299,14 +289,6 @@ a.follow-up { display: inline-flex; gap: 5px; }
   .ask-workspace[data-empty=false] .ask-input:focus-visible { border-radius: 6px; box-shadow: none; outline: 2px solid #77b9ab; }
 }
 @media (min-width: 1260px) and (min-height: 510px) {
-  .main-inner:has(> .ask-workspace):not(:has(.ask-history[open])) {
-    display: grid; grid-template-columns: minmax(0,1fr) auto;
-    grid-template-rows: auto minmax(0,1fr); gap: 12px 20px;
-  }
-  .main-inner:has(> .ask-workspace):not(:has(.ask-history[open])) > .page-head { margin: 0; }
-  .ask-workspace:not(:has(.ask-history[open])) { display: contents; }
-  .ask-workspace:not(:has(.ask-history[open])) .ask-rail { grid-area: 1 / 2; max-width: 380px; justify-content: flex-end; }
-  .ask-workspace:not(:has(.ask-history[open])) .chat { grid-area: 2 / 1 / 3 / -1; }
   .ask-workspace .ask-answer .ask-answer-limits { max-width: none; }
   .ask-workspace .chat-reply :is(.ask-body,.ask-draft) { counter-reset: section; }
   .ask-workspace .ask-section-title::before {

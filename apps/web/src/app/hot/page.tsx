@@ -1,9 +1,7 @@
+import { PageHead } from "@/components/ReadingShell";
+import { HeatBoard } from "@/components/Boards";
 import { withPublicRead } from "@/lib/read-page";
-import Link from "next/link";
-
-import { HotList } from "@/components/HotList";
 import { fetchHot } from "@/lib/api";
-
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -14,31 +12,12 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-async function HotPage() {
+async function Page() {
   const items = await fetchHot(30);
-
-  return (
-    <>
-      <header className="page-head">
-        <h1 className="page-title">热点榜</h1>
-        {/* 原文是完整的热度公式加一段它与质量分的辨析。那属于文档，见
-            docs/spec；副标题只需要让人知道这一页按什么排。 */}
-        <p className="page-subtitle">越新、越多信源报道的越靠前，热度随时间衰减</p>
-      </header>
-
-      {items.length === 0 ? (
-        <div className="empty">
-          暂时没有上榜内容。
-        </div>
-      ) : (
-        <HotList items={items} limit={30} showMore={false} />
-      )}
-
-      <p className="summary-disclosure">
-        独立信源数来自事件聚类。可前往 <Link href="/stories">事件追踪</Link> 对照多家报道。
-      </p>
-    </>
-  );
+  return <>
+    <PageHead title="热点榜" description="按热度排序" />
+    {items.length ? <HeatBoard items={items} /> : <div className="empty">暂时没有上榜内容。</div>}
+  </>;
 }
 
-export default withPublicRead(HotPage);
+export default withPublicRead(Page);

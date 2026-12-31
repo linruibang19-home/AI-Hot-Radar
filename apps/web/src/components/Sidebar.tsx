@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { ReaderShelf } from "./ReadingTools";
 import { SidebarResizer } from "@/components/SidebarResizer";
 
 /**
@@ -90,19 +91,24 @@ interface NavEntry {
 
 const SECTIONS: { label: string; entries: NavEntry[] }[] = [
   {
-    label: "内容",
+    label: "浏览",
     entries: [
       { href: "/", label: "精选", icon: "curated" },
-      { href: "/items", label: "全部 AI 动态", icon: "feed" },
+      { href: "/items", label: "全部动态", icon: "feed" },
       { href: "/hot", label: "热点榜", icon: "hot" },
       { href: "/stories", label: "事件追踪", icon: "story" },
-      { href: "/reports", label: "AI 日报", icon: "report" },
+    ],
+  },
+  {
+    label: "研读",
+    entries: [
+      { href: "/reports", label: "AI 简报", icon: "report" },
       { href: "/topics", label: "主题地图", icon: "topics" },
       { href: "/ask", label: "RAG 问答", icon: "ask" },
     ],
   },
   {
-    label: "运维",
+    label: "系统",
     entries: [
       { href: "/admin/operations", label: "运维状态", icon: "admin", deferPrefetch: true },
     ],
@@ -111,9 +117,10 @@ const SECTIONS: { label: string; entries: NavEntry[] }[] = [
 
 /**
  * The home route matches only exactly; every other route also matches its
- * children, so an item detail page keeps 全部 AI 动态 highlighted.
+ * children, so an item detail page keeps 全部动态 highlighted.
  */
 function isActive(pathname: string, href: string): boolean {
+  if (pathname.startsWith("/vendors/")) return href === "/topics";
   return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
 }
 
@@ -148,11 +155,12 @@ export function Sidebar() {
       >
         <span className="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="9" />
-            <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+            <path d="M21.8 10a10 10 0 1 1-8-7.8M18 11a6 6 0 1 1-5-5M12 12l7-8" strokeLinecap="round"/>
+            <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+            <circle cx="19" cy="4" r="2" fill="currentColor" stroke="none" />
           </svg>
         </span>
-        AI HOT RADAR
+        <span>AI Hot <b>Radar</b></span>
       </Link>
 
       {SECTIONS.map((section) => (
@@ -205,6 +213,7 @@ export function Sidebar() {
         </nav>
       ))}
 
+      <ReaderShelf />
       <SidebarResizer />
     </aside>
   );

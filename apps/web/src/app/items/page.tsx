@@ -1,25 +1,29 @@
+import { PageHead } from "@/components/ReadingShell";
+import { Density } from "@/components/ReadingTools";
 import { withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 
-import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
+import { CategoryTabs } from "@/components/CategoryTabs";
 import { ItemsFeed } from "@/components/ItemsFeed";
 import { fetchCategories, fetchItemDays, fetchItems } from "@/lib/api";
 
 import type { Metadata } from "next";
 
 export async function generateMetadata({ searchParams }: { searchParams: Promise<SearchParams> }): Promise<Metadata> {
-  const { q, category } = await searchParams;
+  const { q, category, day, source } = await searchParams;
   return {
     title: "全部 AI 动态",
     description: "已完成中文结构化的 AI 资讯，按发布时间倒序，支持分类筛选与关键词搜索。",
     alternates: { canonical: "/items" },
-    robots: { index: !(q || category), follow: true },
+    robots: { index: !(q || category || day || source), follow: true },
   };
 }
 
 export const dynamic = "force-dynamic";
 
 interface SearchParams {
+  day?: string;
+  source?: string;
   q?: string;
   category?: string;
 }
@@ -41,28 +45,23 @@ async function ItemsPage({
 
   // The newest day is server-rendered so the page has content in its HTML for
   // crawlers and for the first paint; the rest arrive when a reader opens them.
-  const firstDay = days[0]?.day;
+  const firstDay = days.find(bucket => bucket.day === params.day)?.day ?? days[0]?.day;
   const firstPage = firstDay
     ? await fetchItems({ limit: 50, day: firstDay, q: params.q, contentType })
     : null;
 
   return (
     <div className="reading-feed all-feed">
-      <header className="page-head">
-        <div>
-          <h1 className="page-title">全部 AI 动态</h1>
-          <p className="page-subtitle">{params.q ? `搜索「${params.q}」` : "按日浏览"} · {days.length} 天 · {days.reduce((n, day) => n + day.total, 0).toLocaleString("zh-CN")} 条</p>
-        </div>
-        <SearchBox action="/items" defaultValue={params.q} category={category} />
-      </header>
+      <PageHead title="全部动态" description={params.q ? `搜索「${params.q}」` : "按发布日期浏览"} query={params.q} category={category} />
 
-      <div className="toolbar">
+      <div className="radar-bar">
         <CategoryTabs
           tabs={categories}
           active={category}
           basePath="/items"
           params={{ q: params.q }}
         />
+        <Density />
       </div>
 
       {params.q && (

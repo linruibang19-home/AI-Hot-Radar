@@ -1156,6 +1156,8 @@ export function AskPanel({ initial }: { initial?: AnswerPayload } = {}) {
   return (
     <div className="ask-workspace" data-empty={empty}>
       <aside className="ask-rail" aria-label="问答会话">
+        <span className="qa-caption">问答空间</span>
+        <span className="qa-privacy">问题和回答对所有访客公开，请勿输入隐私信息。</span>
         <button
           type="button"
           className="chat-new"

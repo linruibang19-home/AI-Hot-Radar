@@ -1,12 +1,14 @@
+import { PageHead, BriefLink } from "@/components/ReadingShell";
+import { Density } from "@/components/ReadingTools";
 import Link from "next/link";
 import { feedPath } from "@/lib/reading-links";
 import { withPublicRead } from "@/lib/read-page";
-import { dayKey, formatPublicationTime, formatToday } from "@/lib/datetime";
-import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
+import { dayKey, formatToday } from "@/lib/datetime";
+import { CategoryTabs } from "@/components/CategoryTabs";
 import { HotList } from "@/components/HotList";
 import { ItemCard } from "@/components/ItemCard";
 import { SortToggle } from "@/components/SortToggle";
-import { TimelineDay, TimelineRow } from "@/components/Timeline";
+import { TimelineDay } from "@/components/Timeline";
 import { fetchCategories, fetchHot, fetchSelected, fetchStats } from "@/lib/api";
 import type { SelectedItem, SelectionSort } from "@/lib/api";
 
@@ -68,30 +70,28 @@ async function Home({
     fetchCategories(),
   ]);
 
-  const groups = groupEntries(selected, sort);
+  const lead = sort === "curated" ? selected[0] : undefined;
+  const groups = groupEntries(lead ? selected.slice(1) : selected, sort);
   const from = feedPath("/", { category: params.category, sort: params.sort });
   const activeLabel = categories.find((tab) => tab.key === category)?.label;
 
   return (
     <div className="reading-feed selected-feed">
-      <header className="page-head">
-        <div><h1 className="page-title">精选</h1>
-          <p className="page-subtitle">{formatToday()}</p>
-        </div>
-        <SearchBox action="/items" defaultValue={params.q} category={category} />
-      </header>
+      <PageHead title="精选" description={formatToday()} query={params.q} category={category} />
 
-      <div className="toolbar">
+      <div className="radar-bar">
         <CategoryTabs
           tabs={categories}
           active={category}
           basePath="/"
           params={{ sort: params.sort }}
         />
+        <Density />
       </div>
 
       <div className="reading-grid">
         <section aria-label="精选动态" className="reading-stream">
+          {lead && <ItemCard lead item={lead.item} from={from} selectionReason={lead.reason} curated />}
           <SortToggle
             active={sort}
             basePath="/"
@@ -115,16 +115,9 @@ async function Home({
                 defaultOpen={index < OPEN_DAYS}
               >
                 {entries.map((entry) => (
-                  <TimelineRow
-                    key={entry.item.id}
-                    time={formatPublicationTime(
-                      entry.item.source.id,
-                      entry.item.publishedAt,
-                      entry.item.observedAt,
-                    )}
-                  >
-                    <ItemCard item={entry.item} from={from} selectionReason={entry.reason} curated />
-                  </TimelineRow>
+                  <div className="tl-row" key={entry.item.id}>
+                    <ItemCard showTime item={entry.item} from={from} selectionReason={entry.reason} curated />
+                  </div>
                 ))}
               </TimelineDay>
             ))
@@ -132,8 +125,8 @@ async function Home({
         </section>
         <aside className="reading-index" aria-label="延伸阅读">
           <HotList items={hot} />
+          <BriefLink />
           <div className="reading-shortcuts">
-            <Link href="/reports">AI 日报 <span>按期阅读 →</span></Link>
             <Link href="/stories">事件追踪 <span>对照多家报道 →</span></Link>
           </div>
           <details className="reading-stats">

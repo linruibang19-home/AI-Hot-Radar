@@ -1,12 +1,14 @@
 "use client";
 
+import { BriefLink } from "./ReadingShell";
+import { useSearchParams } from "next/navigation";
+import { setReadingFilters } from "./ReadingTools";
 import { feedPath } from "@/lib/reading-links";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ItemCard } from "@/components/ItemCard";
-import { TimelineRow } from "@/components/Timeline";
-import { dayHeading, formatPublicationTime } from "@/lib/datetime";
+import { dayHeading } from "@/lib/datetime";
 import { ReadError, readJson, record, records } from "@/lib/public-read";
 import { appendItems, type ContentItem, type DayBucket, type ItemPage } from "@/lib/api";
 
@@ -62,6 +64,10 @@ export function ItemsFeed({
   query,
   category,
 }: Props) {
+  const params = useSearchParams();
+  const dayParam = params.get("day");
+  const date = dayParam && days.some(bucket => bucket.day === dayParam) ? dayParam : "";
+  const source = params.get("source") || "";
   const [state, setState] = useState<Record<string, DayState>>(() =>
     initialDay
       ? {
@@ -130,23 +136,33 @@ export function ItemsFeed({
   );
 
   useEffect(() => {
+    if (date) {
+      void loadDay(date);
+      return;
+    }
     for (const bucket of days.slice(0, OPEN_BY_DEFAULT)) void loadDay(bucket.day);
-  }, [days, loadDay]);
+  }, [date, days, loadDay]);
 
   if (days.length === 0) {
     return <div className="empty">没有匹配的内容。</div>;
   }
 
+  const visible = date ? days.filter(bucket => bucket.day === date) : days;
+  const loaded = visible.flatMap(bucket => state[bucket.day]?.items ?? []);
+  const sources = new Map(loaded.map(item => [item.source.id, item.source.name]));
+  const matches = loaded.filter(item => !source || item.source.id === source);
+  const from = feedPath("/items", { q: query, category: category === "all" ? undefined : category, day: date, source });
   return (
-    <>
-      {days.map((bucket, index) => {
-        const open = index < OPEN_BY_DEFAULT;
+    <div className="reading-grid">
+      <section className="reading-stream" aria-label="动态列表">
+      {visible.map((bucket, index) => {
+        const open = Boolean(date) || index < OPEN_BY_DEFAULT;
         const day = state[bucket.day];
-        const { date, weekday } = dayHeading(bucket.day);
+        const { date: displayDate, weekday } = dayHeading(bucket.day);
 
         return (
           <details
-            key={bucket.day}
+            key={date + ":" + bucket.day}
             className="tl-day"
             open={open}
             onToggle={(event) => {
@@ -166,7 +182,7 @@ export function ItemsFeed({
               >
                 <polyline points="9 6 15 12 9 18" />
               </svg>
-              <span className="tl-date">{date}</span>
+              <span className="tl-date">{displayDate}</span>
               <span className="tl-weekday">
                 {weekday}
                 {weekday && " · "}
@@ -184,18 +200,33 @@ export function ItemsFeed({
                   </button>
                 </p>
               )}
-              {day?.items.map((item) => (
-                <TimelineRow
-                  key={item.id}
-                  time={formatPublicationTime(item.source.id, item.publishedAt, item.observedAt)}
-                >
-                  <ItemCard item={item} from={feedPath("/items", { q: query, category: category === "all" ? undefined : category })} />
-                </TimelineRow>
+              {source && day?.loaded && !day.items.some(item => item.source.id === source) && <p className="filter-note">当天没有匹配此来源的动态。</p>}
+              {day?.items.filter(item => !source || item.source.id === source).map((item) => (
+                <div className="tl-row" key={item.id}>
+                  <ItemCard showTime item={item} from={from} />
+                </div>
               ))}
             </div>
           </details>
         );
       })}
-    </>
+      </section>
+      <aside className="reading-index">
+        <section className="filter-panel panel">
+          <header><h2>筛选动态</h2><button type="button" onClick={() => setReadingFilters({ day: "", source: "" })}>重置</button></header>
+          <label>浏览日期<select value={date} onChange={e => setReadingFilters({ day: e.target.value, source: "" })}>
+            <option value="">全部日期 · {days.length} 天</option>
+            {days.map(b => <option key={b.day} value={b.day}>{b.day} · {b.total} 条</option>)}
+          </select></label>
+          <label>内容来源 · 已加载范围<select value={source} onChange={e => setReadingFilters({ source: e.target.value })}>
+            <option value="">全部来源</option>
+            {source && !sources.has(source) && <option value={source}>所选来源在已加载范围内暂无内容</option>}
+            {Array.from(sources, ([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select></label>
+          <p role="status">已加载 {loaded.length} 条 · 匹配 <strong>{matches.length}</strong> 条</p>
+        </section>
+        <BriefLink />
+      </aside>
+    </div>
   );
 }

@@ -19,6 +19,10 @@ describe("reading context", () => {
   });
 
   it("retains only supported internal feed filters", () => {
+    const day = "/items?day=2026-12-31&source=demo.channel";
+    expect(feedReturn(day)?.href).toBe(day);
+    expect(feedReturn("/items?day=oops&source=//other.test")?.href).toBe("/items");
+    expect(feedReturn("/?day=2026-12-31")?.href).toBe("/");
     const path = feedPath("/items", { q: "AI + AI", category: "research" });
     expect(feedReturn(path + "&next=other")?.href).toBe(path);
     expect(feedReturn("/?sort=heat")).toEqual({ href: "/?sort=heat", label: "返回精选" });
@@ -28,6 +32,8 @@ describe("reading context", () => {
   });
 
   it("keeps filters out of canonical and search indexes", async () => {
+    expect(await itemsMeta({ searchParams: Promise.resolve({ day: "2026-12-31" }) }))
+      .toMatchObject({ robots: { index: false } });
     const searchParams = Promise.resolve({ category: "research", q: "模型" });
     expect(await indexMeta({ searchParams })).toMatchObject({ alternates: { canonical: "/" }, robots: { index: false } });
     expect(await itemsMeta({ searchParams })).toMatchObject({ alternates: { canonical: "/items" }, robots: { index: false } });
