@@ -1,7 +1,7 @@
 """LLM client for content enrichment.
 
-AHR-ARCH-200 §5 bounds LLM calls: 5s connect / 60s read, 2 attempts, retry only
-on timeout, 429 and 5xx. AHR-SPEC-000 §8 allows exactly one repair attempt when
+AHR-ARCH-200 §5 bounds LLM calls: 5s connect / 60s read, at most 2 attempts.
+Defer 429s to routing instead of retrying immediately. AHR-SPEC-000 §8 allows one repair when
 the response fails schema validation, after which the document becomes a dead
 letter rather than being written as free text.
 """
@@ -293,10 +293,11 @@ _MINIMAX_COOLDOWNS = {
 
 
 def _cooldown(*, status: int | None = None, code: int | None = None, retry_after: str = "") -> int:
-    if code is not None:
+    if status == 429:
+        # An unfamiliar provider subcode must not disable HTTP rate limiting.
+        delay = max(60, _MINIMAX_COOLDOWNS.get(code or 0, 0))
+    elif code is not None:
         delay = _MINIMAX_COOLDOWNS.get(code, 0)
-    elif status == 429:
-        delay = 60
     elif status is not None and status >= 500:
         delay = 30
     else:
@@ -421,7 +422,8 @@ class LlmClient:
             if status >= 300:
                 last_error = _response_failure(response, minimax=request.strict, stream=False)
                 usage.add(None, elapsed_ms=elapsed_ms)
-                if last_error.cooldown and (status == 429 or status >= 500):
+                # A 429 must reach the shared cooldown before another attempt.
+                if last_error.cooldown and status >= 500:
                     continue
                 raise last_error
 
