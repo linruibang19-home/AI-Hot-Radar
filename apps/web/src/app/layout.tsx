@@ -5,6 +5,7 @@ import { Sidebar } from "@/components/Sidebar";
 
 import "./globals.css";
 import "./reading.css";
+import "./radar.css";
 
 const SITE_URL = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";
 const SITE_NAME = "AI Hot Radar";

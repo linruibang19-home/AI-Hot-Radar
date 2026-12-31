@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/ReadingShell";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatShortDateTime } from "@/lib/datetime";
@@ -21,8 +22,8 @@ export function OperationsFrame({ page, children }: { page: Page; children: Reac
   const inQA = page === "models" || page === "quality";
   return (
     <section className="ops-view" aria-labelledby="operations-page-title">
-      <h1 id="operations-page-title">运维状态</h1>
-      <nav className="ops-tabs" aria-label="运维状态">
+      <PageHead readOnly title="运维状态" description="只读概览" id="operations-page-title" />
+      <nav className="ops-tabs radar-bar" aria-label="运维状态">
         {mainLinks.map(([key, label, href]) => (
           <Link key={key} href={href} prefetch={false}
             aria-current={key === "models" && inQA ? "true" : page === key ? "page" : undefined}>

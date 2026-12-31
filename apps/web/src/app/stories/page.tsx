@@ -1,12 +1,7 @@
+import { PageHead } from "@/components/ReadingShell";
+import { EventsBoard } from "@/components/Boards";
 import { withPublicRead } from "@/lib/read-page";
-import { FollowUpLink } from "@/components/FollowUpLink";
-import { formatDate } from "@/lib/datetime";
-import Link from "next/link";
-
-import { CONTENT_TYPE_LABELS } from "@/components/ItemCard";
-import { fetchStories, formatStorySources } from "@/lib/api";
-import { heatBadge, showsHeatBadge } from "@/lib/heat";
-
+import { fetchStories } from "@/lib/api";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -17,66 +12,12 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-async function StoriesPage() {
-  // A one-item Story is an internal grouping identity, not a separate reader
-  // experience. The public page only exposes events that actually have more
-  // than one independent publisher behind them.
+async function Page() {
   const stories = await fetchStories(50);
-
-  return (
-    <>
-      <header className="page-head">
-        <h1 className="page-title">事件追踪</h1>
-        <p className="page-subtitle">同一件事只占一条，展开可对照各家报道</p>
-      </header>
-
-      {stories.length === 0 ? (
-        <div className="empty">
-          暂无通过高置信度门槛的多来源事件。单篇内容请前往“全部 AI 动态”。
-        </div>
-      ) : (
-        stories.map((story) => (
-          <article className="card event-card" key={story.id}>
-            <header className="card-head">
-              <span className="card-source">{story.primarySourceName ?? "未知来源"}</span>
-              {story.primarySourceTier === "primary" && (
-                <span className="tag tag-primary">一手来源</span>
-              )}
-              {story.contentType && (
-                <span className="tag">
-                  {CONTENT_TYPE_LABELS[story.contentType] ?? story.contentType}
-                </span>
-              )}
-              {story.locked && <span className="tag">已锁定</span>}
-              {showsHeatBadge(story.heat) && (
-                <span className="card-heat" title="热度">
-                  <span className="card-heat-dot" aria-hidden="true" />
-                  {heatBadge(story.heat)}
-                </span>
-              )}
-            </header>
-
-            <h2 className="card-title">
-              <Link href={`/stories/${story.slug}`}>{story.title}</Link>
-            </h2>
-
-            <p className="card-corroboration">
-              {formatDate(story.occurredAt)} · {story.itemCount} 篇报道 ·{" "}
-              <strong>{story.independentSources}</strong> 家独立信源
-            </p>
-            <p className="story-source-list">
-              <span>参与来源</span>
-              {formatStorySources(story.sourceNames)}
-            </p>
-            <footer className="reading-actions">
-              <Link href={`/stories/${story.slug}`}>对照来源 →</Link>
-              <FollowUpLink title={story.title} />
-            </footer>
-          </article>
-        ))
-      )}
-    </>
-  );
+  return <>
+    <PageHead title="事件追踪" description="对照多家报道" />
+    {stories.length ? <EventsBoard stories={stories} /> : <div className="empty">暂无事件追踪内容。</div>}
+  </>;
 }
 
-export default withPublicRead(StoriesPage);
+export default withPublicRead(Page);

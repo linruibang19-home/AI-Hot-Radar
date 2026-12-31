@@ -1,3 +1,5 @@
+import { PageHead } from "./ReadingShell";
+import { Bookmark } from "./ReadingTools";
 import Link from "next/link";
 
 import { ReportSubscribe } from "@/components/ReportSubscribe";
@@ -87,21 +89,7 @@ function ReportArchive({
 
   return (
     <aside className="report-archive" aria-label="报告档案">
-      <nav className="report-periods" aria-label="报告周期">
-        {REPORT_PERIODS.map((entry) => {
-          const current = entry.key === period;
-          return (
-            <Link
-              key={entry.key}
-              href={periodHref(entry.key)}
-              className={current ? "report-period is-active" : "report-period"}
-              aria-current={current ? "page" : undefined}
-            >
-              {entry.label}
-            </Link>
-          );
-        })}
-      </nav>
+
 
       <details className="report-archive-disclosure" open>
         <summary>浏览{PERIOD_EDITORIAL[period].heading}档案</summary>
@@ -190,6 +178,7 @@ function ReportStory({ entry }: { entry: ReportEntry }) {
           阅读原文 ↗
         </a>
         <FollowUpLink title={entry.title} />
+        <Bookmark title={entry.title} href={`/items/${entry.id}`} />
       </div>
     </article>
   );
@@ -216,28 +205,13 @@ function ReportPaper({ report, period }: { report: ReportDetail; period: ReportP
   return (
     <article className="report-paper">
       <ReadingData type="Report" title={leadText(report)} url={reportHref(period, report.date)} published={report.publishedAt} />
-      <header className="report-masthead">
-        <p className="report-volume">
-          VOL. {report.date.toUpperCase()} · {report.stats.items} STORIES · {copy.eyebrow}
-        </p>
-        <h1>AI HOT RADAR {copy.heading}</h1>
-        <p className="report-dateline">
-          {reportWindow(period, report.date)} · {report.status} · 约 {report.stats.readingMinutes} 分钟
-        </p>
-        <div className="report-masthead-actions">
-          <span>新一期发布后，可按你的时区发送</span>
-          <ReportSubscribe period={period} />
-        </div>
-        <div className="report-rule" aria-hidden="true" />
-      </header>
-
       <section className="report-lead" aria-labelledby="report-lead-title">
-        <span>{copy.overview}</span>
+        <span>{reportWindow(period, report.date)}　/　{copy.heading}　·　{report.stats.items} 篇　·　约 {report.stats.readingMinutes} 分钟</span>
         <h2 id="report-lead-title">{leadText(report)}</h2>
         {report.summary && report.summary.trim() !== leadText(report) && <p>{report.summary}</p>}
       </section>
 
-      {report.sections.length > 1 && <ReportOverview report={report} period={period} />}
+
 
       <div className="report-sections">
         {report.sections.map((section, index) => (
@@ -315,9 +289,33 @@ export function ReportWorkspace({
   report: ReportDetail;
 }) {
   return (
-    <div className="report-page">
-      <ReportArchive period={period} reports={reports} currentKey={report.date} />
-      <ReportPaper period={period} report={report} />
-    </div>
+    <>
+      <PageHead title="AI 简报" description="按期阅读" />
+      <div className="radar-bar">
+        <nav className="report-periods" aria-label="报告周期">
+        {REPORT_PERIODS.map((entry) => {
+          const current = entry.key === period;
+          return (
+            <Link
+              key={entry.key}
+              href={periodHref(entry.key)}
+              className={current ? "report-period is-active" : "report-period"}
+              aria-current={current ? "page" : undefined}
+            >
+              {entry.label}
+            </Link>
+          );
+        })}
+      </nav>
+        <ReportSubscribe period={period} />
+      </div>
+      <div className="report-page">
+        <div className="brief-rail">
+          <ReportArchive period={period} reports={reports} currentKey={report.date} />
+          {report.sections.length > 1 && <ReportOverview report={report} period={period} />}
+        </div>
+        <ReportPaper period={period} report={report} />
+      </div>
+    </>
   );
 }

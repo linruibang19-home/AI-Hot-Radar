@@ -4,7 +4,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 420;
-const DEFAULT_WIDTH = 232;
+const DEFAULT_WIDTH = 210;
+
+function currentWidth() {
+  return document.querySelector(".sidebar")?.getBoundingClientRect().width || DEFAULT_WIDTH;
+}
+
+function saveWidth(width?: number) {
+  try {
+    if (width === undefined) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, String(width));
+  } catch { /* Resizing also works without persistent storage. */ }
+}
 const STORAGE_KEY = "ahr.sidebar.width";
 
 /**
@@ -27,7 +38,8 @@ export function SidebarResizer() {
   }, []);
 
   useEffect(() => {
-    const saved = Number(window.localStorage.getItem(STORAGE_KEY));
+    let saved = 0;
+    try { saved = Number(localStorage.getItem(STORAGE_KEY)); } catch { return; }
     if (Number.isFinite(saved) && saved > 0) {
       apply(saved);
     }
@@ -42,7 +54,7 @@ export function SidebarResizer() {
     };
     const onUp = () => {
       setDragging(false);
-      window.localStorage.setItem(STORAGE_KEY, String(widthRef.current));
+      saveWidth(widthRef.current);
     };
 
     window.addEventListener("pointermove", onMove);
@@ -69,16 +81,16 @@ export function SidebarResizer() {
     const step = event.shiftKey ? 40 : 12;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
-      apply(widthRef.current - step);
-      window.localStorage.setItem(STORAGE_KEY, String(widthRef.current));
+      apply(currentWidth() - step);
+      saveWidth(widthRef.current);
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      apply(widthRef.current + step);
-      window.localStorage.setItem(STORAGE_KEY, String(widthRef.current));
+      apply(currentWidth() + step);
+      saveWidth(widthRef.current);
     } else if (event.key === "Home") {
       event.preventDefault();
-      apply(DEFAULT_WIDTH);
-      window.localStorage.setItem(STORAGE_KEY, String(DEFAULT_WIDTH));
+      document.documentElement.style.removeProperty("--sidebar-w");
+      saveWidth();
     }
   };
 

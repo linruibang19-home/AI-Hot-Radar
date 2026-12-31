@@ -84,6 +84,14 @@ function Overview({ snapshot, stale }: { snapshot: OverviewSnapshot; stale: bool
       ) : (
         <Notice tone="neutral" title="最近一轮问答未生成新答案" asOf={asOf} />
       )}
+      <div className="ops-summary" aria-label={stale ? "上次快照" : "运行摘要"}>
+        {[
+          ["采集成功率", crawl.succeeded + crawl.failed ? (crawl.succeeded * 100 / (crawl.succeeded + crawl.failed)).toFixed(1) + "%" : "暂无样本", `近 1 小时 · ${crawl.succeeded} 次成功`],
+          ["最近日报", dailyReport?.periodKey ?? "暂无记录", reportCurrent ? "48 小时内发布" : "待确认"],
+          ["最近问答", rag ? ragStatus[rag.status] : "暂无记录", recent ? "近 72 小时有样本" : "近 72 小时无样本"],
+          ["备份校验", backupStatus[checksum], backupCurrent ? "26 小时内备份 · SHA-256" : "备份时间待确认"],
+        ].map(([name, value, note]) => <section className="panel" key={name}><span>{name}</span><strong>{value}</strong><small>{note}</small></section>)}
+      </div>
       <section aria-labelledby="production-links">
         <h2 id="production-links">最近运行记录</h2>
         <div className="ops-sheet">

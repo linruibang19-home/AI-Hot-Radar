@@ -1,7 +1,9 @@
+import { PageHead } from "@/components/ReadingShell";
+import { Density } from "@/components/ReadingTools";
 import { withPublicRead } from "@/lib/read-page";
 import Link from "next/link";
 
-import { CategoryTabs, SearchBox } from "@/components/CategoryTabs";
+import { CategoryTabs } from "@/components/CategoryTabs";
 import { ItemsFeed } from "@/components/ItemsFeed";
 import { fetchCategories, fetchItemDays, fetchItems } from "@/lib/api";
 
@@ -48,21 +50,16 @@ async function ItemsPage({
 
   return (
     <div className="reading-feed all-feed">
-      <header className="page-head">
-        <div>
-          <h1 className="page-title">全部 AI 动态</h1>
-          <p className="page-subtitle">{params.q ? `搜索「${params.q}」` : "按日浏览"} · {days.length} 天 · {days.reduce((n, day) => n + day.total, 0).toLocaleString("zh-CN")} 条</p>
-        </div>
-        <SearchBox action="/items" defaultValue={params.q} category={category} />
-      </header>
+      <PageHead title="全部动态" description={params.q ? `搜索「${params.q}」` : "按发布日期浏览"} query={params.q} category={category} />
 
-      <div className="toolbar">
+      <div className="radar-bar">
         <CategoryTabs
           tabs={categories}
           active={category}
           basePath="/items"
           params={{ q: params.q }}
         />
+        <Density />
       </div>
 
       {params.q && (

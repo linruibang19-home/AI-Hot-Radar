@@ -41,6 +41,8 @@ export function CategoryTabs({
             key={tab.key}
             href={href(tab.key)}
             className={current ? "tab tab-active" : "tab"}
+            title={`${tab.label} · 全站 ${tab.total} 条`}
+            aria-label={`${tab.label}，全站 ${tab.total} 条`}
             aria-current={current ? "page" : undefined}
           >
             {tab.label}
@@ -69,16 +71,19 @@ export function SearchBox({
         <input type="hidden" name="category" value={category} />
       )}
       <input
+        id="content-search"
         type="search"
         name="q"
         defaultValue={defaultValue ?? ""}
-        placeholder="搜索标题/摘要/正文…"
+        placeholder="搜索站内资讯"
         className="searchbox-input"
         aria-label="搜索内容"
       />
       <button type="submit" className="searchbox-button">
-        搜索
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <span className="sr-only">搜索</span>
       </button>
+      <kbd aria-hidden="true">Ctrl K</kbd>
     </form>
   );
 }
