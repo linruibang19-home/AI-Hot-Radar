@@ -250,6 +250,30 @@ async def test_invalid_official_endpoint_never_calls_transport(base: str) -> Non
             await llm.summarize(system_prompt="s", user_prompt="u")
 
 
+@pytest.mark.parametrize("code", [2062, 98765])
+async def test_rate_limit_reaches_shared_cooldown_without_immediate_retry(code: int) -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            429,
+            json={"base_resp": {"status_code": code}, "message": PRIVATE},
+            headers={"Retry-After": "120"},
+        )
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c,
+        LlmClient(_config(MESSAGES), client=c) as llm,
+    ):
+        with pytest.raises(LlmUnavailableError, match="429") as failure:
+            await llm.summarize(system_prompt="s", user_prompt="u")
+        assert calls == 1
+        assert getattr(failure.value, "cooldown", 0) == 120
+        assert PRIVATE not in str(failure.value)
+
+
 @pytest.mark.parametrize("status", [307, 401, 402])
 async def test_redirect_and_auth_failure_do_not_forward_body_or_retry(status: int) -> None:
     calls = 0

@@ -407,20 +407,49 @@ def close_empty_bodies(connection: Any) -> int:
 
 
 def _pending_items(connection: Any, limit: int) -> list[tuple[Any, ...]]:
+    """Interleave one overdue item with three fresh ones inside the same budget.
+
+    Rank only lightweight IDs. A rejected payload must not repeatedly abort
+    the pass ahead of unrelated work. Retry it last, at most once per day.
+    """
     with connection.cursor() as cursor:
         cursor.execute(
             f"""
+            WITH jobs AS (
+                SELECT ci.id, ci.created_at, ci.published_at, ci.updated_at,
+                       ci.created_at < now() - interval '24 hours' AS overdue,
+                       ci.enrichment_state = 'FAILED' AND
+                       starts_with(coalesce(ci.enrichment_error, ''),
+                                   'provider rejected request: 400 (') AS rejected
+                  FROM content_item ci
+                  JOIN content_revision cr ON cr.id = ci.current_revision_id
+                 WHERE ci.enrichment_state IN ('PENDING', 'FAILED')
+                   AND ci.duplicate_of_id IS NULL
+                   AND (length(cr.body_text) > 0 OR {_DISCOVERY_METADATA_READY})
+            ), ranked AS (
+                SELECT id, rejected, overdue,
+                       row_number() OVER (
+                           PARTITION BY rejected, overdue
+                           ORDER BY CASE WHEN overdue THEN created_at END ASC,
+                                    published_at DESC NULLS LAST, created_at DESC, id
+                       ) - 1 AS pos
+                  FROM jobs
+                 WHERE NOT rejected OR updated_at <= now() - interval '24 hours'
+            ), batch AS (
+                SELECT id, rejected,
+                       CASE WHEN overdue THEN pos * 4 ELSE pos + pos / 3 + 1 END AS slot
+                  FROM ranked
+                 ORDER BY rejected, slot, id
+                 LIMIT %s
+            )
             SELECT ci.id, ci.title, ci.source_id, ci.source_tier,
                    cr.id, cr.body_text, s.name,
                    cr.extraction_method = '{DISCOVERY_METADATA}', cr.discovery_summary
-              FROM content_item ci
+              FROM batch b
+              JOIN content_item ci ON ci.id = b.id
               JOIN content_revision cr ON cr.id = ci.current_revision_id
               JOIN source s ON s.id = ci.source_id
-             WHERE ci.enrichment_state IN ('PENDING', 'FAILED')
-               AND ci.duplicate_of_id IS NULL
-               AND (length(cr.body_text) > 0 OR {_DISCOVERY_METADATA_READY})
-             ORDER BY ci.published_at DESC NULLS LAST
-             LIMIT %s
+             ORDER BY b.rejected, b.slot, b.id
             """,
             (limit,),
         )
