@@ -264,7 +264,7 @@ async def replay(
             }
         ),
     )
-    monkeypatch.setattr(service, "expand_parent", Mock(return_value=None))
+    monkeypatch.setattr(service, "expand_many", Mock(return_value={}))
     monkeypatch.setattr(
         service,
         "load_chunk_excerpts",

@@ -14,7 +14,10 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "private_key",
         re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE),
     ),
-    ("authorization_header", re.compile(r"\bAuthorization\s*:\s*Bearer\s+\S+", re.I)),
+    (
+        "authorization_header",
+        re.compile(r"(?<![A-Za-z0-9_])Authorization\s*:\s*Bearer\s+\S+", re.I),
+    ),
     ("openai_style_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),

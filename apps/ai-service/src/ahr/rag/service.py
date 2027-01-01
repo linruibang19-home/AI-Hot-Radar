@@ -38,6 +38,7 @@ from ahr.rag.answer import (
     MAX_EVIDENCE,
     MAX_PARENT_CHARS,
     NUMERIC_AUDIT_SYSTEM_PROMPT,
+    NUMERIC_REPAIR_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     Answer,
     Citation,
@@ -85,6 +86,7 @@ from ahr.rag.current_pricing import (
 from ahr.rag.dated_notices import notice_question, resolve_notice
 from ahr.rag.dimensions import Candidate, apply_dimensions
 from ahr.rag.embeddings import EmbeddingClient
+from ahr.rag.excerpts import focus_excerpt, numeric_targets
 from ahr.rag.folding import MAX_PER_STORY, fold_by_story, load_chunk_facts, main_source_first
 from ahr.rag.fusion import apply_boosts, reciprocal_rank_fusion
 from ahr.rag.incremental import AnswerStream, JsonStringExtractor
@@ -102,7 +104,7 @@ from ahr.rag.model_brief import (
     select_release_passages,
     verify_releases,
 )
-from ahr.rag.parent import expand as expand_parent
+from ahr.rag.parent import expand_many
 from ahr.rag.planner import (
     DISPLAY_TIMEZONE,
     RetrievalPlan,
@@ -1155,6 +1157,8 @@ def _audit_candidate(
     rewrite would be, so agreeing with an unsafe draft fails the same way as
     writing one — the verdict saves output, never the invariant (ADR-0036).
     """
+    if reply is not None and reply.get("verdict") == "repair":
+        return None, "repair"
     if reply is not None and reply.get("verdict") == "ok":
         return draft, "ok"
     if reply is not None and reply.get("verdict") == "edit":
@@ -1542,11 +1546,15 @@ async def answer_question(
         tiers: dict[str, int] = {}
         siblings: dict[str, Siblings] = {}
         original_chunks = {item.chunk_id: item.text for item in evidence}
+        # Never expand an exact notice or collapse tariff and version labels.
+        expandable = [
+            item.chunk_id
+            for item in evidence
+            if selected_notice is None and not (current_pricing and official_tariff(item))
+        ]
+        blocks = expand_many(connection, expandable) if expandable else {}
         for item in evidence:
-            # The tariff and version passage have different facts and citation labels.
-            if current_pricing and official_tariff(item):
-                continue
-            parent = expand_parent(connection, item.chunk_id) if selected_notice is None else None
+            parent = blocks.get(item.chunk_id)
             if parent is None:
                 continue
             tiers[parent.tier] = tiers.get(parent.tier, 0) + 1
@@ -1668,7 +1676,13 @@ async def answer_question(
             await report("numeric_audit", {"started": True})
             audit_started = time.monotonic()
             try:
-                audit_prompt = build_numeric_audit_prompt(question, parsed, evidence)
+                window = retrieval_plan.time_range
+                audit_prompt = build_numeric_audit_prompt(
+                    question,
+                    parsed,
+                    evidence,
+                    time_scope=str(window.calendar()["text"]) if window else None,
+                )
                 with standby_for(standby), _measure_call(timing_ms, "numeric_first"):
                     audited_raw, audited_usage = await llm.summarize(
                         system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
@@ -1693,15 +1707,19 @@ async def answer_question(
                     # unparseable reply is a transport/prompt problem, an unsafe
                     # mix is the invariant doing its job (or being too strict,
                     # which is how 2026-09-23 refused a correct price answer).
-                    failures = [first_failure or "unparseable"]
+                    disputed = verdict in ("repair", "edited")
+                    reason = {"repair": "repair_requested", "edited": "edit_rejected"}.get(
+                        verdict, first_failure or "unparseable"
+                    )
+                    failures = [reason]
                     numeric_audit["failures"] = failures
                     await report("numeric_audit", {"started": True, "attempt": 2})
                     with standby_for(standby), _measure_call(timing_ms, "numeric_repair"):
                         repair_raw, repair_usage = await llm.summarize(
-                            system_prompt=NUMERIC_AUDIT_SYSTEM_PROMPT,
+                            system_prompt=NUMERIC_REPAIR_SYSTEM_PROMPT,
                             user_prompt=(
-                                f"{audit_prompt}\n\n上次审计输出未通过安全结构校验：\n"
-                                f"{audited_raw[:4000]}\n\n请只修复一次：百分比陈述与两组货币值"
+                                f"{audit_prompt}\n\n上次审计需要修正，原因 {failures[0]}。"
+                                "请只修复一次：百分比陈述与两组货币值"
                                 "必须分句，且输出完整严格 JSON。"
                             ),
                             json_mode=True,
@@ -1715,6 +1733,12 @@ async def answer_question(
                         parse_numeric_audit_output(repair_raw), parsed, evidence
                     )
                     second_failure = _numeric_audit_rejection(repaired)
+                    if disputed and repaired is not None:
+                        revised = str(repaired.get("answer_markdown") or "")
+                        if verdict == "ok" or re.sub(r"[\s*`]+", "", revised) == re.sub(
+                            r"[\s*`]+", "", candidate_markdown
+                        ):
+                            second_failure = "unresolved_repair"
                     if repaired is not None and second_failure is None:
                         numeric_audit["status"] = "repaired"
                         numeric_audit["verdict"] = verdict
@@ -1982,8 +2006,13 @@ async def answer_question(
             excerpts = load_chunk_excerpts(
                 connection, [citation.chunk_id for citation in citations]
             )
-            for citation in citations:
-                citation.excerpt = excerpts.get(citation.chunk_id, "")
+            targets = numeric_targets(text) if blocks and not current_pricing else {}
+            for citation, hit in zip(citations, cited_hits, strict=True):
+                citation.excerpt = focus_excerpt(
+                    blocks[hit].text if hit in blocks else "",
+                    targets.get(citation.number, ()),
+                    excerpts.get(citation.chunk_id, ""),
+                )
 
         metrics.update(
             {
@@ -2314,6 +2343,7 @@ _CONVERSATION_SELECT = f"""
                json_agg(
                    json_build_object(
                        'number', c.citation_no,
+                       '_anchor', ch.id::text,
                        'claim', c.claim_text,
                        'itemId', ci.id::text,
                        'title', COALESCE(ci.zh_title, ci.title),
@@ -2344,6 +2374,30 @@ _CONVERSATION_SELECT = f"""
 """
 
 
+def _read_answers(connection: Any, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    """Batch numeric excerpts for old and new rows without storing a second copy of the text."""
+    answers = [_as_conversation(row) for row in rows]
+    pending = []
+    for row, answer in zip(rows, answers, strict=True):
+        if (
+            answer["refused"]
+            or not answer["metrics"].get("parent_tiers")
+            or answer["metrics"].get("current_pricing")
+        ):
+            continue
+        targets = numeric_targets(answer["answerMarkdown"])
+        for stored, citation in zip(row[9] or [], answer["citations"], strict=True):
+            key = stored.get("_anchor")
+            groups = targets.get(citation["number"])
+            if key and groups:
+                pending.append((key, citation, groups))
+    parents = expand_many(connection, list(dict.fromkeys(key for key, _, _ in pending)))
+    for key, citation, groups in pending:
+        if key in parents:
+            citation["excerpt"] = focus_excerpt(parents[key].text, groups, citation["excerpt"])
+    return answers
+
+
 def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
     plan = row[4] or {}
     if plan.get("time_range"):
@@ -2368,6 +2422,15 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         refusal = DAILY_BRIEF_EVIDENCE_MISSING
     if metrics.get("refusal_cause") == "generation_unavailable":
         refusal = GENERATION_UNAVAILABLE
+    citations = []
+    for item in row[9] or []:
+        public = dict(item)
+        public.pop("_anchor", None)
+        if isinstance(public.get("claim"), str):
+            public["claim"] = public_evidence_text(public["claim"])
+        if credential_labels(public.get("excerpt") or ""):
+            public["excerpt"] = ""
+        citations.append(public)
     return {
         "queryId": row[0],
         "question": row[1],
@@ -2388,12 +2451,7 @@ def _as_conversation(row: tuple[Any, ...]) -> dict[str, Any]:
         # to let the reader keep asking from there.
         "conversationId": row[8],
         "rewrittenQuestion": issued if issued and issued != row[1] else None,
-        "citations": [
-            {**item, "claim": public_evidence_text(item["claim"])}
-            if isinstance(item.get("claim"), str)
-            else item
-            for item in row[9] or []
-        ],
+        "citations": citations,
         # Not persisted: `considered` is a retrieval-time view, and storing
         # it would duplicate rows that already exist as content_item.
         "considered": [],
@@ -2424,7 +2482,7 @@ def load_history(connection: Any, limit: int = HISTORY_LIMIT) -> list[dict[str, 
         )
         rows = cursor.fetchall()
 
-    return [_as_conversation(row) for row in rows]
+    return _read_answers(connection, rows)
 
 
 def load_conversation(connection: Any, query_id: str) -> dict[str, Any] | None:
@@ -2451,7 +2509,7 @@ def load_conversation(connection: Any, query_id: str) -> dict[str, Any] | None:
     if row is None:
         return None
 
-    conversation = _as_conversation(row)
+    conversation = _read_answers(connection, [row])[0]
     # Only the permalink carries the trace. The history list renders twenty
     # conversations and would pull forty candidate rows for each of them to
     # show something none of them displays.
@@ -2612,7 +2670,7 @@ def load_thread(connection: Any, conversation_id: str) -> list[dict[str, Any]]:
             (conversation_id,),
         )
         rows = cursor.fetchall()
-    return [_as_conversation(row) for row in rows]
+    return _read_answers(connection, rows)
 
 
 def _persist(connection: Any, answer: Answer) -> None:

@@ -70,28 +70,40 @@ def choose_tier(
     return "neighbours"
 
 
-def _rows_for(connection: Any, chunk_id: str) -> list[tuple[Any, ...]]:
-    """Every sibling chunk of the hit's revision, with the hit marked."""
+def _rows_for(connection: Any, chunk_ids: list[str]) -> dict[str, list[tuple[Any, ...]]]:
+    """Read a set of parents in one trip, keeping each hit's local window distinct."""
+    if not chunk_ids:
+        return {}
     with connection.cursor() as cursor:
         cursor.execute(
             """
             WITH hit AS (
-                SELECT content_revision_id, chunk_set_id, ordinal, heading_path
+                SELECT id, content_revision_id, chunk_set_id, ordinal, heading_path
                   FROM content_chunk
-                 WHERE id = %s::uuid
+                 WHERE id = ANY(%s::uuid[])
             )
             SELECT ch.id::text, ch.ordinal, ch.body_text, ch.token_count,
                    ch.heading_path, ch.content_revision_id::text,
                    hit.ordinal AS hit_ordinal,
-                   COALESCE(hit.heading_path[1], '') AS hit_section
+                   COALESCE(hit.heading_path[1], '') AS hit_section, hit.id::text
               FROM content_chunk ch
               JOIN hit ON hit.content_revision_id = ch.content_revision_id
                       AND hit.chunk_set_id = ch.chunk_set_id
-             ORDER BY ch.ordinal
+             ORDER BY hit.id, ch.ordinal
             """,
-            (chunk_id,),
+            (chunk_ids,),
         )
-        return list(cursor.fetchall())
+        groups: dict[str, list[tuple[Any, ...]]] = {}
+        for row in cursor.fetchall():
+            groups.setdefault(row[-1], []).append(row)
+        return groups
+
+
+def expand_many(connection: Any, chunk_ids: list[str]) -> dict[str, ParentBlock]:
+    return {
+        key: _block(key, rows, PARENT_BUDGET_TOKENS)
+        for key, rows in _rows_for(connection, chunk_ids).items()
+    }
 
 
 def expand(
@@ -101,10 +113,11 @@ def expand(
     budget: int = PARENT_BUDGET_TOKENS,
 ) -> ParentBlock | None:
     """Grow one hit into the largest coherent block that fits the budget."""
-    rows = _rows_for(connection, chunk_id)
-    if not rows:
-        return None
+    rows = _rows_for(connection, [chunk_id]).get(chunk_id)
+    return _block(chunk_id, rows, budget) if rows else None
 
+
+def _block(chunk_id: str, rows: list[tuple[Any, ...]], budget: int) -> ParentBlock:
     revision_id = rows[0][5]
     hit_ordinal = rows[0][6]
     hit_section = rows[0][7]

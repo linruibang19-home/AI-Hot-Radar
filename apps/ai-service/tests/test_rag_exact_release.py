@@ -134,7 +134,7 @@ async def test_exact_release_replay_through_answer_service(
     connection, hits = replay
     monkeypatch.setattr(service.psycopg, "connect", Mock(return_value=connection))
     monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(database_url="fixture"))
-    monkeypatch.setattr(service, "expand_parent", Mock(return_value=None))
+    monkeypatch.setattr(service, "expand_many", Mock(return_value={}))
     monkeypatch.setattr(service, "_record_answer_usage", Mock())
     monkeypatch.setattr(
         service,
